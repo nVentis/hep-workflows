@@ -52,13 +52,13 @@ For workflow tasks, you can also specify the option `--branch=<BRANCH_NUMBER>` i
 
 Tasks are executed on the current node.
 
-Workflows are executed on a cluster (here, so far only HTCondor is supported). They implement a workflow class like `HTCondorWorkflow` or `law.LocalWorkflow`.
+Workflows are executed on a cluster (here, so far only HTCondor is supported). They inherit `BaseWorkflowTask`, which defines what a job requests (memory, cpus, runtime, see below) independent of the batch system, and the workflow classes they can run as, the first being the default: `class MyTask(BaseWorkflowTask, HTCondorWorkflow, law.LocalWorkflow)`. `HTCondorWorkflow` writes the requests to the HTCondor job file; another batch system needs its own such class.
 
 Tasks and workflows may depend on each other. If a task/workflow has an `output()` method, it can be used to define _targets_. Only once all targets exist, a task is only considered done. If a task `B` depends on a task `A` which provides targets, `B` can use them as inputs.
 
 ### Runtime escalation / multiplier
 
-All workflow tasks (subclasses of `BaseWorkflowTask`) accept two parameters controlling the wall time requested for their HTCondor jobs:
+All workflows (subclasses of `BaseWorkflowTask`) accept two parameters controlling the wall time requested for their HTCondor jobs:
 
 - `--runtime-escalation`: opt-in flag (default: off). When set, a job killed for exceeding its reserved runtime is granted progressively more wall time on each retry, capped after a few attempts. Disabled by default, so retries keep requesting the batch-system default runtime.
 - `--runtime-multiplier=<factor>`: scales the requested runtime of every submitted job by `<factor>` (default: `1.0`), applying from the very first attempt regardless of `--runtime-escalation`. Useful to re-run a tag whose jobs previously timed out with more head room, e.g. `--runtime-multiplier=2`.

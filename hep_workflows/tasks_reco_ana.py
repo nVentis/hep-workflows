@@ -4,7 +4,7 @@ from abc import ABC, abstractmethod
 from types import MethodType
 import os.path as osp
 
-from .framework import BaseWorkflowTask, configurations
+from .framework import BaseWorkflowTask, HTCondorWorkflow, configurations
 from .utils import ShellTask
 from .utils.filenames import splitext_mod
 from .utils.types import RecoAnaBranchValue, RecoAnaSteeringDict
@@ -12,7 +12,7 @@ from law.util import flatten
 import numpy as np
 import law
 
-class AbstractRecoAna(ABC, ShellTask, BaseWorkflowTask, law.LocalWorkflow):
+class AbstractRecoAna(ABC, ShellTask, BaseWorkflowTask, HTCondorWorkflow, law.LocalWorkflow):
     """Abstract class for the reconstruction and analysis jobs after
     the simulation. Depending on the option of AnalysisConfiguration
     for the stage of the task (low_level_reco, high_level_reco or
