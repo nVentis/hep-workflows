@@ -4,7 +4,7 @@ from abc import ABC, abstractmethod
 from types import MethodType
 import os.path as osp
 
-from .framework import BaseWorkflowTask, configurations
+from .framework import BaseWorkflowTask, HTCondorWorkflow, configurations
 from .utils import ShellTask
 from .utils.filenames import splitext_mod
 from .utils.types import RecoAnaBranchValue, RecoAnaSteeringDict
@@ -12,7 +12,7 @@ from law.util import flatten
 import numpy as np
 import law
 
-class AbstractRecoAna(ABC, ShellTask, BaseWorkflowTask, law.LocalWorkflow):
+class AbstractRecoAna(ABC, ShellTask, BaseWorkflowTask, HTCondorWorkflow, law.LocalWorkflow):
     """Abstract class for the reconstruction and analysis jobs after
     the simulation. Depending on the option of AnalysisConfiguration
     for the stage of the task (low_level_reco, high_level_reco or
@@ -265,20 +265,13 @@ class AbstractRecoAna(ABC, ShellTask, BaseWorkflowTask, law.LocalWorkflow):
 
 
 class RecoAnaBaseJob(AbstractRecoAna):
-    """Base class for reconstruction and analysis jobs. Tasks subclassing this must imple-
-    ment/define correctly:
-    - output_file (see documentation of AbstractRecoAna)
-    - workflow_requires() and requires(), which are expected to return:
-        - 'index_task': task subclassing AbstractIndex
-        - 'chunks': task subclassing AbstractCreateChunks, only
-            required if self.debug is False (as is for
-            [Analysis/Reco]Final tasks)
-
-    Args:
-        AbstractRecoAna (_type_): _description_
-
-    Returns:
-        _type_: _description_
+    """Base of the reconstruction and analysis workflows. With debug (the Runtime tasks), one branch per input file
+    (debug_n_files_to_process per process and polarization), else one per chunk (the Final tasks). The attributes are
+    set through the task_kwargs of the configuration (see inject_task_kwargs). Subclasses define:
+    - output_file (see AbstractRecoAna)
+    - workflow_requires() and requires(), returning
+        - 'index_task': a task subclassing AbstractIndex
+        - 'chunks': a task subclassing AbstractCreateChunks, unless debug
     """
     debug = True
     
@@ -476,6 +469,8 @@ class RecoAnaBaseJob(AbstractRecoAna):
         return outputs
 
 class RecoAbstract(RecoAnaBaseJob):
+    """High-level reconstruction of the files of RawIndex (RecoRuntime, RecoFinal); task_kwargs key 'RecoAbstract'"""
+
     steering_file:str = '$MARLIN_RECO_STEERING_FILE' # 'REPO_ROOT/scripts/prod_reco_run.xml'
     output_file:str = 'reco.slcio'
     
@@ -505,6 +500,8 @@ class RecoAbstract(RecoAnaBaseJob):
         return self.workflow_requires()
 
 class AnalysisAbstract(RecoAnaBaseJob):
+    """Analysis of the files of AnalysisIndex (AnalysisRuntime, AnalysisFinal); task_kwargs key 'AnalysisAbstract'"""
+
     stage = 'analysis'
     
     steering_file:str = '$MARLIN_ANALYSIS_STEERING_FILE' # 'REPO_ROOT/scripts/prod_analysis_run.xml'

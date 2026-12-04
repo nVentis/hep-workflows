@@ -11,13 +11,15 @@ if TYPE_CHECKING:
 # the compact file used by ddsim and k4run
 COMPACT_FILE = '$K4GEO/ILD/compact/ILD_l5_o1_v02/ILD_l5_o1_v02.xml'
 
+# the example sindarin templates of hep_workflows (AnalysisConfiguration.whizard_template_dir), with the beam spectra they read
+EXAMPLE_WHIZARD_TEMPLATE_DIR = '$ANALYSIS_PATH/resources/whizard_template'
+
 # e+e- -> mu+mu- h at 250 GeV; only each one file for the polarizations eL.pR and eR.pL.
 # e2e2h is already defined in whizard.base250.sin; a process_definition may only add processes with other names
 def E250_ZH_WHIZARD_OPTIONS(nevents:int=100)->list[WhizardOption]:
     return [{
         'process_name': 'e2e2h',
         'process_definition': '',
-        'template_dir': '$ANALYSIS_PATH/resources/whizard_template',
         'sindarin_file': 'whizard.base250.sin',
         'iters_per_polarization': {
             'eL.pR': 1,

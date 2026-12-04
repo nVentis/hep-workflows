@@ -8,7 +8,7 @@ import luigi
 import numpy as np
 from law.util import flatten
 
-from .framework import BaseWorkflowTask, configurations
+from .framework import BaseWorkflowTask, HTCondorWorkflow, configurations
 from .utils import ShellTask
 from .utils.filenames import splitext_mod
 from .utils.types import DDSimBranchValue
@@ -31,7 +31,7 @@ def format_cli_arguments(arguments: dict[str, list[str] | str]) -> str:
     return ' '.join(parts)
 
 
-class AbstractDDSim(ABC, ShellTask, BaseWorkflowTask, law.LocalWorkflow):
+class AbstractDDSim(ABC, ShellTask, BaseWorkflowTask, HTCondorWorkflow, law.LocalWorkflow):
     """Abstract class for full simulation jobs using ddsim, reading a generator-
     level LCIO file (e.g. produced by WhizardEventGeneration) and writing an
     edm4hep ROOT file with simulated hits.

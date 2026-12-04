@@ -9,7 +9,7 @@ k4run reads them via LcioEvent and writes edm4hep. The steering file is the exam
 """
 
 from hep_workflows.framework import AnalysisConfiguration, configurations, EVENT_SIM_ENUM, RECO_ANA_RUNMODES
-from hep_workflows.configs.common import COMPACT_FILE, E250_ZH_WHIZARD_OPTIONS, whizard_to_sgv_inputs
+from hep_workflows.configs.common import COMPACT_FILE, E250_ZH_WHIZARD_OPTIONS, EXAMPLE_WHIZARD_TEMPLATE_DIR, whizard_to_sgv_inputs
 
 
 class TestE250ZHFastK4RunConfig(AnalysisConfiguration):
@@ -39,6 +39,7 @@ class TestE250ZHFastK4RunConfig(AnalysisConfiguration):
     }
 
     whizard_options = E250_ZH_WHIZARD_OPTIONS(nevents=100)
+    whizard_template_dir = EXAMPLE_WHIZARD_TEMPLATE_DIR
 
     def sgv_inputs(self, task):
         return whizard_to_sgv_inputs(self.sqrt_s, task)

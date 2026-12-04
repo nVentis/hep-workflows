@@ -1,4 +1,5 @@
-import luigi, law, law.util, os, shutil
+import luigi, law, law.util, os, shutil, contextlib, signal, subprocess
+from collections.abc import Callable
 from .BaseTask import BaseTask
 from typing import cast, Optional
 
@@ -51,6 +52,12 @@ class ShellTask(BaseTask):
                 parent.touch()
                 handled_parent_uris.add(parent.uri())
 
+    def output_line_handler(self)->Optional[Callable[[str], None]]:
+        """Optionally returns a function called with each line the command prints (stdout and stderr).
+        If it raises, the command is terminated with all its child processes, and the exception is
+        passed on. Defaults to None, i.e. no handler."""
+        return None
+
     def run_command(self, cmd:str, tmp_dir:law.LocalDirectoryTarget|None=None,
                     executable:str='/bin/bash', logfile:Optional[str]=None, highlighted_cmd=None, optional=False, **kwargs):
         """Runs the command cmd using subprocess.Popen
@@ -86,17 +93,27 @@ class ShellTask(BaseTask):
         if not highlighted_cmd:
             highlighted_cmd = law.util.colored(cmd, 'cyan')
 
+        handler = self.output_line_handler()
+        if handler is not None:
+            # own process group, so that the command can be terminated together with its child processes
+            kwargs['start_new_session'] = True
+
         # call it
         with self.publish_step(f'running {highlighted_cmd} ...'):
             p, lines = law.util.readable_popen(cmd, shell=True, executable=executable, **kwargs)
-            if logfile is not None:
-                with open(logfile, 'w') as lf:
+            try:
+                with (open(logfile, 'w') if logfile is not None else contextlib.nullcontext()) as lf:
                     for line in lines:
-                        lf.write(line + "\n")
+                        if lf is not None:
+                            lf.write(line + "\n")
                         print(line)
-            else:
-                for line in lines:
-                    print(line)
+
+                        if handler is not None:
+                            handler(line)
+            except BaseException:
+                if handler is not None:
+                    terminate_process_group(p)
+                raise
 
         # raise an exception when the call failed and optional is not True
         print(f'Process execution failed with return code {p.returncode}')
@@ -172,6 +189,23 @@ class ShellTask(BaseTask):
     def post_run_command(self):
         return
     
+
+def terminate_process_group(p:subprocess.Popen, timeout:float=30):
+    """Terminates the process group led by p (see start_new_session), killing it after timeout seconds"""
+    for sig in (signal.SIGTERM, signal.SIGKILL):
+        try:
+            os.killpg(p.pid, sig)
+        except ProcessLookupError:
+            break
+
+        try:
+            p.wait(timeout=timeout)
+            break
+        except subprocess.TimeoutExpired:
+            continue
+
+    if p.stdout is not None:
+        p.stdout.close()
 
 class ShellException(Exception):
 

@@ -156,6 +156,8 @@ class RawIndex(AbstractIndex):
 
 
 class AnalysisIndex(AbstractIndex):
+    """Indexes the output of RecoFinal, the input of the analysis"""
+
     def requires(self):
         """Should return a dictionary with the result of a RecoFinal task at key 'reco_final' 
 

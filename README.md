@@ -1,6 +1,6 @@
 # hep-workflows
 
-This repository includes [luigi](https://github.com/spotify/luigi) and [law](https://github.com/riga/law) workflow implementations of common HEP workloads such as event generation, simulation and reconstruction.
+This repository includes [luigi](https://github.com/spotify/luigi) and [law](https://github.com/riga/law) workflow implementations of common HEP workloads such as event generation in Whizard, detector simulation (ddsim or SGV) and reconstruction (Gaudi or Marlin).
 
 ## Setup
 
@@ -52,24 +52,141 @@ For workflow tasks, you can also specify the option `--branch=<BRANCH_NUMBER>` i
 
 Tasks are executed on the current node.
 
-Workflows are executed on a cluster (here, so far only HTCondor is supported). They implement a workflow class like `HTCondorWorkflow` or `law.LocalWorkflow`.
+Workflows are executed on a cluster (here, so far only HTCondor is supported). They inherit `BaseWorkflowTask`, which defines what a job requests (memory, cpus, runtime, see below) independent of the batch system, and the workflow classes they can run as, the first being the default: `class MyTask(BaseWorkflowTask, HTCondorWorkflow, law.LocalWorkflow)`. `HTCondorWorkflow` writes the requests to the HTCondor job file; another batch system needs its own such class.
 
 Tasks and workflows may depend on each other. If a task/workflow has an `output()` method, it can be used to define _targets_. Only once all targets exist, a task is only considered done. If a task `B` depends on a task `A` which provides targets, `B` can use them as inputs.
 
+## Configurations
+
+Maybe the most useful feature of this repository is that the whole flow from event generation in Whizard, detector simulation in SGV or ddim, to analysis in Marlin or Gaudi is covered when you use common configuration sets. For this, you need to register an `AnalysisConfiguration` in the `configurations` object from `framework.py`.
+
+An `AnalysisConfiguration` can supply options for event generation or, alternatively, a list of generated event files, parameters for simulation and reconstruction in Marlin. Each configuration has a unique `tag` property, which allows to run tasks one after another using a syntax `law run <TASK_NAME> --tag=<TAG>`. The correct order of tasks is:
+
+1. WhizardEventGeneration (requires WhizardSteeringFileConstructor and WhizardIntegration)
+2. FastSimSGV
+3. RawIndex
+4. RecoRuntime
+5. CreateRecoChunks
+6. RecoFinal
+7. AnalysisIndex
+8. AnalysisRuntime
+9. CreateAnalysisChunks
+10. AnalysisFinal
+
+`RecoFinal` is supposed to run high-level reconstruction (e.g. isolated lepton ID, jet clustering, flavor tagging) while `AnalysisFinal` may run analysis-specific code (e.g. kinematic fits). Both may run either in Gaudi with EDM4hep or Marlin with LCIO data.   
+
+You can also specify to start with the final task `AnalysisFinal`, `law` will figure out the rest for you and start with the first non-finished task/workflow.
+
+For configurations with `simulation = EVENT_SIM_ENUM.FULL_DDSIM` (see [Full simulation](#full-simulation-ddsim-and-k4run-based-reconstruction-and-analysis)), steps 2-10 above are replaced by:
+
+2. GeneratorIndex
+3. DDSimRuntime
+4. CreateDDSimChunks
+5. DDSimFinal
+6. LowLevelRecoIndex
+7. LowLevelRecoRuntime
+8. CreateLowLevelRecoChunks
+9. LowLevelRecoFinal
+
+and the following steps are appended (the same tasks as for fast simulation; with `high_level_reco`/`analysis = RECO_ANA_RUNMODES.K4RUN` they run Gaudi steering files via k4run instead of Marlin):
+
+10. RawIndex
+11. RecoRuntime
+12. CreateRecoChunks
+13. RecoFinal
+14. AnalysisIndex
+15. AnalysisRuntime
+16. CreateAnalysisChunks
+17. AnalysisFinal
+
+Examples are in `hep_workflows/configs`.
+
 ### Runtime escalation / multiplier
 
-All workflow tasks (subclasses of `BaseWorkflowTask`) accept two parameters controlling the wall time requested for their HTCondor jobs:
+All workflows (subclasses of `BaseWorkflowTask`) accept two parameters controlling the wall time requested for their HTCondor jobs:
 
 - `--runtime-escalation`: opt-in flag (default: off). When set, a job killed for exceeding its reserved runtime is granted progressively more wall time on each retry, capped after a few attempts. Disabled by default, so retries keep requesting the batch-system default runtime.
 - `--runtime-multiplier=<factor>`: scales the requested runtime of every submitted job by `<factor>` (default: `1.0`), applying from the very first attempt regardless of `--runtime-escalation`. Useful to re-run a tag whose jobs previously timed out with more head room, e.g. `--runtime-multiplier=2`.
 
-### WhizardEventGeneration
+### Whizard: WhizardSteeringFileConstructor, WhizardIntegration, WhizardEventGeneration
 
-This workflow runs event generation using the Whizard version provided by your key4hep version. It sources an `env_script` (defaults to `$ANALYSIS_PATH/setup.sh`), then copies the `TEMPLATE_DIR` directory (defaults to `resources/whizard_template`) to `$DATA_PATH/<task_name>/<tag>/<outputBasename()>` directory.
+These tasks generate the events of the `whizard_options` of the configuration, one run per process, polarization and iteration. Each process and polarization is integrated once and the integration is shared by all its iterations:
 
-In this working directory, `SINDARIN_FILE` is copied to `process.sin`. In this file, a few replacements are done and then `whizard process.sin` is called. Finally, we expect the output file at `outputBasename()` and, if it's there, move it to the parent directory to `$DATA_PATH/<task_name>/<tag>/<outputBasename().slcio`.
+1. `WhizardSteeringFileConstructor` renders the `sindarin_file` template of each run twice, once for the integration and once for the event generation, replacing each `$<PROP>` by the property of the run. It writes the files, all other files of the template directory (e.g. beam spectra) and a `manifest.json` to `$DATA_PATH/WhizardSteeringFileConstructor/<tag>/`.
+2. `WhizardIntegration` has one branch per integration, i.e. per process, polarization and Whizard version. It keeps the process library and grids in `$DATA_PATH/WhizardIntegration/<tag>/<PROCESS_NAME>-<POLARIZATION_KEY>-<WHIZARD_VERSION>/`.
+3. `WhizardEventGeneration` has one branch per run. It copies the integration into its working directory `$DATA_PATH/WhizardEventGeneration/<tag>/<outputBasename()>/`, where Whizard only generates events, and moves the sample to `<outputBasename()>.slcio` next to it. It fails if Whizard integrates again instead, i.e. if the two steering files describe different setups. It expects exactly one `.slcio` file (`sample_split_*` is not supported).
 
-`outputBasename()` defaults to `E{COM_ENERGY}_TDR.P{PROCESS_NAME}.Gwhizard-{WHIZARD_VERSION}.{POLARIZATION_KEY}.{OUTPUT_INDEX}`. A `WhizardOption` can set another format string as `output_name`; it may use the same fields and all keys of its `kwargs`, e.g. `E{COM_ENERGY}-{BEAM_LABEL}.P{PROCESS_NAME}...` with `kwargs = {'BEAM_LABEL': 'SetA'}`. The names of all runs of a configuration must differ, and should keep `.Gwhizard-{WHIZARD_VERSION}.`, by which `WhizardTaskReport` finds the working directories.
+The templates are taken from the `whizard_template_dir` of the configuration. It is required: the templates in `hep_workflows/resources/whizard_template` are examples only.
+
+#### Templates
+
+Lines starting with `$INTEGRATE_ONLY` are only part of the integration file, lines starting with `$SIMULATE_ONLY` only of the event generation file. All other lines are part of both:
+
+```
+$INTEGRATE_ONLY seed = $SEED
+$INTEGRATE_ONLY integrate ( $PROCESS_NAME )
+$SIMULATE_ONLY n_events = $NEVENTS
+$SIMULATE_ONLY $sample = "$OUTPUT_NAME"
+$SIMULATE_ONLY simulate ( $PROCESS_NAME ) { ?polarized_events = true }
+```
+
+Whizard reuses the grids as long as everything evaluated up to `integrate`/`simulate` describes the same setup. Hence:
+
+- `$NEVENTS`, `$OUTPUT_NAME` and `$OUTPUT_INDEX` may only be used in `$SIMULATE_ONLY` lines, not even in comments of other lines (comments are not parsed).
+- `$SIMULATE_ONLY` lines and `sindarin_post_hook` must not change anything the integration depends on. Whizard does not notice every such change: the value of a user variable used in `cuts` (`real default_Mll_cut = 20 GeV`) is not part of the checksum of the grids, unlike the cut expression, so the event generation would silently use the grids and cross-section of the other cut.
+- A placeholder is the longest name of letters, digits and underscores after `$`: `$PROCESS_NAME_lib` is not `$PROCESS_NAME` followed by `_lib`. Concatenate in sindarin instead (`"$PROCESS_NAME" & "_lib"`).
+- All runs with the same process, polarization and Whizard version share one integration, so their integration files must not differ; otherwise give the processes different names.
+
+#### Change detection
+
+The output of a `WhizardIntegration` branch is `fingerprint.<fingerprint>.json` in its directory, written last. The fingerprint is a hash of the integration file, the other files of the template directory, the Whizard version and an imported integration. Blank lines, comment lines and trailing whitespace do not count. Once it changes, e.g. after editing a statement of the template, the integration is done again. Events generated before are kept.
+
+#### Seeds
+
+The seed of the integration is `$SEED`, 814995 unless set in the `kwargs` of a `WhizardOption`. `seed = $SEED` is inserted before `integrate`/`simulate` if the template does not set it; other seeds are rejected in the event generation.
+
+The seeds of the event generation are derived from the name of the integration and `OUTPUT_INDEX`. They are unique and do not change when the steering files are edited. (Whizard only uses seeds modulo 2^15 and, without a seed, the clock, so random seeds would give identical samples for some iterations.)
+
+- To add events to a sample from another tag, set `first_output_index` of the `WhizardOption` to continue after its last `OUTPUT_INDEX`.
+- For samples generated with other seeds, the offset of the seeds of an integration (its `seed_offset` in the manifest) can be set: `{ 'WhizardSteeringFileConstructor': { 'generation_seed_offsets': { '<PROCESS_NAME>-<POLARIZATION_KEY>-<WHIZARD_VERSION>': <offset> } } }`.
+
+#### Resources and Whizard version
+
+The resources of the batch jobs are `request_memory_mb` (default 3000), `request_cpus` and `request_runtime_h` of `BaseWorkflowTask`, independent of the batch system. They can be set through `task_kwargs`, e.g. `{ 'WhizardEventGeneration': { 'request_memory_mb': 5000 }, 'WhizardIntegration': { 'request_cpus': 8 } }` (`'WhizardBaseTask'` for both Whizard tasks, `'BaseWorkflowTask'` for all tasks).
+
+- They are read when the jobs are submitted. A function of the task in `task_kwargs` is then called with the workflow task: it may use its parameters (e.g. `--branches`), but not `branch_data`.
+- `request_cpus` is also the number of OpenMP threads (default 1).
+- `request_runtime_h` requests that runtime in hours from the first attempt on; `--runtime-multiplier` scales it. Without it, long integrations need `--runtime-multiplier`, e.g. `law run WhizardIntegration --tag=<tag> --runtime-multiplier=20` for 60 h (20 × `max_runtime` of 3 h).
+
+Whizard runs in the environment law runs in, unless `task_kwargs` sets a setup command, e.g. to use the Whizard version of an existing production: `{ 'WhizardEnvironment': { 'whizard_setup': 'source /cvmfs/sw.hsf.org/key4hep/setup.sh -r 2026-04-08' } }`.
+
+- Every Whizard call then runs after this command in a clean environment (`env -i`, keeping `HOME`, `USER`, `TMPDIR` and a few others), as the key4hep setup refuses to run in an environment it already set up.
+- Set it for `WhizardEnvironment`, i.e. all Whizard tasks: the version is part of the output and integration names, and both tasks fail if their version differs from the one of the steering files.
+
+#### Importing an existing integration
+
+Set `import_grids` of the `WhizardOption` to the directory of the integration, a format string like `output_name`, e.g. `'/path/E{COM_ENERGY}.{PROCESS_NAME}.{POLARIZATION_KEY}'`. Use the Whizard version of the production (`whizard_setup`).
+
+`WhizardIntegration` then copies its grids (`*.vg2`) and phase space configurations (`*.phs`) and only builds the process library. It fails if Whizard integrates again or changes them, i.e. if the setup differs from the production.
+
+Both steering files get the `imported_grid_settings` of `WhizardSteeringFileConstructor` at their top. The defaults are:
+
+- `?omega_openmp = false`: it is true by default in OpenMP builds such as key4hep's, and the process checksums of OpenMP and non-OpenMP builds (e.g. MPI) differ otherwise.
+- `?check_grid_file = false`: the checksum in the grid header includes the beam setup verbatim, e.g. the path of the circe2 file. The checks of process, model and phase space stay on.
+
+Other settings can be given through `task_kwargs`, e.g. for a production made with an OpenMP build: `{ 'WhizardSteeringFileConstructor': { 'imported_grid_settings': '?check_grid_file = false\n' } }`.
+
+#### Output names and use without an AnalysisConfiguration
+
+`outputBasename()` defaults to `E{COM_ENERGY}_TDR.P{PROCESS_NAME}.Gwhizard-{WHIZARD_VERSION}.{POLARIZATION_KEY}.{OUTPUT_INDEX}`. The `output_name` of a `WhizardOption` sets another format string. It may use the same fields, `WHIZARD_VERSION_TAG` (the version with underscores, as in the ILC productions: `Gwhizard-3_1_5`) and all keys of its `kwargs`, e.g. `E{COM_ENERGY}-{BEAM_LABEL}.P{PROCESS_NAME}...` with `kwargs = {'BEAM_LABEL': 'SetA'}`. The names of all runs of a configuration must differ and should keep `.Gwhizard-{WHIZARD_VERSION}.`, by which `WhizardTaskReport` finds the working directories.
+
+Without an `AnalysisConfiguration`, the runs are defined by subclassing:
+
+1. Override `whizard_option_branches` and `whizard_template_dir` in a subclass of `WhizardSteeringFileConstructor`.
+2. Set it as `steering_files_task` of a subclass of `WhizardIntegration`.
+3. Set that as `integration_task` of a subclass of `WhizardEventGeneration`.
+
+`hep_workflows/configs/test_e550_bbbb.py` is an example, including the overrides for `FastSimSGV`.
 
 ### FastSimSGV
 
@@ -78,18 +195,60 @@ This workflow runs [SGV](https://gitlab.desy.de/mikael.berggren/sgv) fast simula
 For each input `LCIO` file, exactly one output `LCIO` file is written.
 
 ### GeneratorIndex / RawIndex / AnalysisIndex
-TODO: Documentation
 
-`RawIndex` indexes the input of the high-level reconstruction, i.e. the files given by `AnalysisConfiguration.high_level_reco_input_files`; for legacy reasons, this defaults to `slcio_files` (only meaningful for fast-sim workflows, where it defaults to the output of `FastSimSGV`), and all internal code uses `high_level_reco_input_files`. `GeneratorIndex` is the equivalent for the generator-level LCIO files `AnalysisConfiguration.generator_files` which are the input to the simulation, i.e. a requirement of both `FastSimSGV` (if the generator files are known, i.e. `whizard_options` are given) and `DDSim*`. `generator_files` defaults to the output of `WhizardEventGeneration` if `whizard_options` are given; otherwise (full-sim only) it must be set. When the files are edm4hep files (`low_level_reco`/`high_level_reco = RECO_ANA_RUNMODES.K4RUN`, see [Stages](#stages-low_level_reco-high_level_reco-analysis)), `RawIndex` and `AnalysisIndex` index them instead of LCIO files: since these do not carry the physics process bookkeeping Whizard writes into LCIO, process/polarization/event numbers are read from the `meta.json` sidecar each job writes, and cross-sections from the index of the previous stage (`GeneratorIndex` for `RawIndex`, `RawIndex` for `AnalysisIndex`; required as `upstream_index`).
+The index tasks (`AbstractIndex`) read a set of files and write two indices to `$DATA_PATH/<task>/<tag>/`, as `.npy` and `.csv`:
+
+- `samples`: each file with its location, number of events, process and polarization (`proc_pol`) and MCParticle collection.
+- `processes`: each process and polarization with its cross-section.
+
+Each index covers one stage:
+
+| Task | Indexes | Used by |
+|---|---|---|
+| `GeneratorIndex` | the generator-level LCIO files `generator_files` (default: the output of `WhizardEventGeneration`, if `whizard_options` are given; must be set for full simulation without them) | `FastSimSGV`, `DDSim*` |
+| `RawIndex` | the input of the high-level reconstruction, `high_level_reco_input_files` (default: `slcio_files`, for legacy reasons; for fast simulation the output of `FastSimSGV`, for full simulation that of `LowLevelRecoFinal`) | `RecoRuntime`, `CreateRecoChunks`, `RecoFinal` |
+| `AnalysisIndex` | the output of `RecoFinal` | `AnalysisRuntime`, `CreateAnalysisChunks`, `AnalysisFinal` |
+
+LCIO files carry the process bookkeeping Whizard writes. edm4hep files (`K4RUN` stages, see [Stages](#stages-low_level_reco-high_level_reco-analysis)) do not: their process, polarization and event numbers are read from the `meta.json` sidecar each job writes, and the cross-sections from the index of the previous stage (`GeneratorIndex` for `RawIndex`, `RawIndex` for `AnalysisIndex`), required as `upstream_index`.
+
+`--overview` prints the overview of a finished index again.
 
 ### RecoAnaBaseJob
-TODO: Documentation
+
+The base of the reconstruction and analysis workflows (`RecoRuntime`/`RecoFinal`, `AnalysisRuntime`/`AnalysisFinal` and, for full simulation, the low-level reconstruction). Depending on the stage in the configuration, a branch runs Marlin or k4run with the task's `steering_file` on its input. It writes:
+
+- a working directory, holding everything the steering file writes and a `meta.json` sidecar (runtime, number of events, process, ...);
+- the `output_file` of the steering file, moved next to it (e.g. `reco.slcio`, `AIDA.root`).
+
+The task attributes are set per configuration through `task_kwargs`, for any class of the inheritance chain: `'RecoAnaBaseJob'` (all), `'RecoAbstract'` (`RecoRuntime`/`RecoFinal`) or `'AnalysisAbstract'` (`AnalysisRuntime`/`AnalysisFinal`). An entry is a dict or a function of the task returning one. Examples:
+
+- `steering_file`, `output_file`;
+- the output checks `check_output_lcio_files`, `check_output_root_ttrees` and `check_output_files_exist`;
+- `debug_n_files_to_process`.
+
+The `constants` and `globals` of the configuration are passed as `--constant.K=V`/`--global.K=V` to Marlin and as `--K V` to k4run.
 
 ### RecoRuntime / AnalysisRuntime
-TODO: Documentation
+
+Runtime measurement. They run the steering file on the first `debug_n_files_to_process` files (default 3, `None` for all) of each process and polarization of their index, one branch per file, with all events (or `n_events_max` of the task). `CreateRecoChunks`/`CreateAnalysisChunks` derive the time per event from the `meta.json` of these runs.
+
+### CreateRecoChunks / CreateAnalysisChunks
+
+These split the samples of the index into chunks (the branches of the Final task) whose runtime fits `--jobtime`, using:
+
+- the time per event measured by the Runtime task, minus the start-up time (`T_STARTUP`);
+- `--fraction`, the fraction of the available events to use (default 1).
+
+| Task | `--jobtime` default | Split |
+|---|---|---|
+| `CreateRecoChunks` | 7200 s | splits each sample into chunks of events (`ONE_TO_MANY`) |
+| `CreateAnalysisChunks` | 1800 s | groups the chunks of `RecoFinal` back by sample (`MANY_TO_MANY`) |
+
+`--max-events-per-chunk` additionally caps the events per chunk. The outputs (`chunks`, `runtime_analysis`, `time_per_event`, `process_normalization`, as `.npy` and `.csv`) are shown as an overview, which `--overview` prints again.
 
 ### RecoFinal / AnalysisFinal
-TODO: Documentation
+
+The production run. They process all events of the chunk plan, one branch per chunk of `CreateRecoChunks`/`CreateAnalysisChunks`. `AnalysisIndex` indexes the output of `RecoFinal`.
 
 ### Full simulation (ddsim) and k4run based reconstruction and analysis
 
@@ -174,49 +333,6 @@ To run the tests in the image locally:
     docker buildx build --allow security.insecure -t hep-workflows .
     docker run --privileged -it hep-workflows
     source hep_workflows/setup.sh && pytest -m "integration" -k fast-marlin
-
-## Configurations
-
-Maybe the most useful feature of this repository is that the whole flow from event generation to analysis in Marlin is covered when you use common configuration sets. For this, you need to register an `AnalysisConfiguration` in the `configurations` object from `framework.py`.
-
-An `AnalysisConfiguration` can supply options for event generation or, alternatively, a list of generated event files, parameters for simulation and reconstruction in Marlin. Each configuration has a unique `tag` property, which allows to run tasks one after another using a syntax `law run <TASK_NAME> --tag=<TAG>`. The correct order of tasks is:
-
-1. WhizardEventGeneration
-2. FastSimSGV
-3. RawIndex
-4. RecoRuntime
-5. CreateRecoChunks
-6. RecoFinal
-7. AnalysisIndex
-8. AnalysisRuntime
-9. CreateAnalysisChunks
-10. AnalysisFinal
-
-You can also specify to start with the final task `AnalysisFinal`, `law` will figure out the rest for you and start with the first non-finished task/workflow.
-
-For configurations with `simulation = EVENT_SIM_ENUM.FULL_DDSIM` (see [Full simulation](#full-simulation-ddsim-and-k4run-based-reconstruction-and-analysis)), steps 2-10 above are replaced by:
-
-2. GeneratorIndex
-3. DDSimRuntime
-4. CreateDDSimChunks
-5. DDSimFinal
-6. LowLevelRecoIndex
-7. LowLevelRecoRuntime
-8. CreateLowLevelRecoChunks
-9. LowLevelRecoFinal
-
-and the following steps are appended (the same tasks as for fast simulation; with `high_level_reco`/`analysis = RECO_ANA_RUNMODES.K4RUN` they run Gaudi steering files via k4run instead of Marlin):
-
-10. RawIndex
-11. RecoRuntime
-12. CreateRecoChunks
-13. RecoFinal
-14. AnalysisIndex
-15. AnalysisRuntime
-16. CreateAnalysisChunks
-17. AnalysisFinal
-
-Examples are in `hep_workflows/configs`.
 
 ## Plugins
 

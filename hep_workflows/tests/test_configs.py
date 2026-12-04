@@ -119,8 +119,15 @@ def test_referenced_files_exist(config):
 
 @parametrize_configs
 def test_whizard_options(config):
-    for option in config.whizard_options or []:
-        template_dir = Path(os.path.expandvars(option['template_dir']))
+    if config.whizard_options is None:
+        return
+
+    assert config.whizard_template_dir is not None, 'whizard_options need a whizard_template_dir'
+    template_dir = Path(os.path.expandvars(config.whizard_template_dir))
+    assert template_dir.is_dir(), f'whizard_template_dir {template_dir} does not exist'
+
+    for option in config.whizard_options:
+        assert 'template_dir' not in option, 'template_dir was replaced by AnalysisConfiguration.whizard_template_dir'
         sindarin_file = template_dir / option['sindarin_file']
 
         assert sindarin_file.is_file(), f'{sindarin_file} does not exist'
@@ -151,6 +158,10 @@ def test_whizard_output_basename():
     output_name = 'E{COM_ENERGY}-{BEAM_LABEL}.P{PROCESS_NAME}.Gwhizard-{WHIZARD_VERSION}.{POLARIZATION_KEY}.{OUTPUT_INDEX}'
     properties = {**WHIZARD_RUN, 'COM_ENERGY': 240.0, 'BEAM_LABEL': 'FCCee_PB', 'OUTPUT_NAME': output_name}
     assert whizard_output_basename(properties) == 'E240-FCCee_PB.Pe2e2h.Gwhizard-3.1.5.eL.pR.2'
+
+    # the version as in the names of the ILC productions
+    properties = {**WHIZARD_RUN, 'OUTPUT_NAME': 'E{COM_ENERGY}-TDR_ws.P{PROCESS_NAME}.Gwhizard-{WHIZARD_VERSION_TAG}.{POLARIZATION_KEY}.{OUTPUT_INDEX}'}
+    assert whizard_output_basename(properties) == 'E250-TDR_ws.Pe2e2h.Gwhizard-3_1_5.eL.pR.2'
 
     with pytest.raises(KeyError, match='UNKNOWN'):
         whizard_output_basename({**WHIZARD_RUN, 'OUTPUT_NAME': '{UNKNOWN}'})
