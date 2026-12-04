@@ -61,6 +61,9 @@ polarized e1, e2 , e3, u, d, c, s, t, n1, n2, n3, E1, E2, E3, U, D, C, S, T, N1,
 
 $integration_method= "vamp2" 
 $rng_method= "rng_stream"
+# lines starting with $INTEGRATE_ONLY are only part of the integration (WhizardIntegration),
+# those starting with $SIMULATE_ONLY only of the event generation (WhizardEventGeneration)
+$INTEGRATE_ONLY seed = $SEED
 
 ! possibly over-kill ... 
 int nsteps=15
@@ -105,7 +108,7 @@ $circe2_design="ILC"
 $circe2_file="550_TDR_ws_ee021.circe"
 
 !luminosity = 4 / 1 abarn
-n_events = $NEVENTS
+$SIMULATE_ONLY n_events = $NEVENTS
 
 sqrts = 550 GeV 
 beams_pol_density = @($BEAMPOL1),@($BEAMPOL2)
@@ -113,9 +116,9 @@ beams_pol_fraction = 1.0,1.0
 
 ! change names here if the process was modified (and ploarisation for the sample name)
 
-integrate ($PROCESS_NAME){ ?polarized_events = true ?vis_channels = true}
-show(results) 
+$INTEGRATE_ONLY integrate ($PROCESS_NAME){ ?polarized_events = true ?vis_channels = true}
 ?rebuild_events = true
-$sample = "$OUTPUT_NAME"
-simulate ( $PROCESS_NAME ){ ?polarized_events = true }
+$SIMULATE_ONLY $sample = "$OUTPUT_NAME"
+$SIMULATE_ONLY simulate ( $PROCESS_NAME ){ ?polarized_events = true }
+$SIMULATE_ONLY show(results)
 

@@ -11,7 +11,7 @@ with a Marlin based high-level reconstruction.
 """
 
 from hep_workflows.framework import AnalysisConfiguration, configurations, EVENT_SIM_ENUM, RECO_ANA_RUNMODES
-from hep_workflows.configs.common import COMPACT_FILE, E250_ZH_WHIZARD_OPTIONS
+from hep_workflows.configs.common import COMPACT_FILE, E250_ZH_WHIZARD_OPTIONS, EXAMPLE_WHIZARD_TEMPLATE_DIR
 
 
 class TestE250ZHFullK4RunConfig(AnalysisConfiguration):
@@ -57,6 +57,7 @@ class TestE250ZHFullK4RunConfig(AnalysisConfiguration):
     }
 
     whizard_options = E250_ZH_WHIZARD_OPTIONS(nevents=30)
+    whizard_template_dir = EXAMPLE_WHIZARD_TEMPLATE_DIR
 
     def setup(self):
         from .provisioning import provision_ild_config

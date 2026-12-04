@@ -63,13 +63,85 @@ All workflows (subclasses of `BaseWorkflowTask`) accept two parameters controlli
 - `--runtime-escalation`: opt-in flag (default: off). When set, a job killed for exceeding its reserved runtime is granted progressively more wall time on each retry, capped after a few attempts. Disabled by default, so retries keep requesting the batch-system default runtime.
 - `--runtime-multiplier=<factor>`: scales the requested runtime of every submitted job by `<factor>` (default: `1.0`), applying from the very first attempt regardless of `--runtime-escalation`. Useful to re-run a tag whose jobs previously timed out with more head room, e.g. `--runtime-multiplier=2`.
 
-### WhizardEventGeneration
+### Whizard: WhizardSteeringFileConstructor, WhizardIntegration, WhizardEventGeneration
 
-This workflow runs event generation using the Whizard version provided by your key4hep version. It sources an `env_script` (defaults to `$ANALYSIS_PATH/setup.sh`), then copies the `TEMPLATE_DIR` directory (defaults to `resources/whizard_template`) to `$DATA_PATH/<task_name>/<tag>/<outputBasename()>` directory.
+These tasks generate the events of the `whizard_options` of the configuration, one run per process, polarization and iteration. Each process and polarization is integrated once and the integration is shared by all its iterations:
 
-In this working directory, `SINDARIN_FILE` is copied to `process.sin`. In this file, a few replacements are done and then `whizard process.sin` is called. Finally, we expect the output file at `outputBasename()` and, if it's there, move it to the parent directory to `$DATA_PATH/<task_name>/<tag>/<outputBasename().slcio`.
+1. `WhizardSteeringFileConstructor` renders the `sindarin_file` template of each run twice, once for the integration and once for the event generation, replacing each `$<PROP>` by the property of the run. It writes the files, all other files of the template directory (e.g. beam spectra) and a `manifest.json` to `$DATA_PATH/WhizardSteeringFileConstructor/<tag>/`.
+2. `WhizardIntegration` has one branch per integration, i.e. per process, polarization and Whizard version. It keeps the process library and grids in `$DATA_PATH/WhizardIntegration/<tag>/<PROCESS_NAME>-<POLARIZATION_KEY>-<WHIZARD_VERSION>/`.
+3. `WhizardEventGeneration` has one branch per run. It copies the integration into its working directory `$DATA_PATH/WhizardEventGeneration/<tag>/<outputBasename()>/`, where Whizard only generates events, and moves the sample to `<outputBasename()>.slcio` next to it. It fails if Whizard integrates again instead, i.e. if the two steering files describe different setups. It expects exactly one `.slcio` file (`sample_split_*` is not supported).
 
-`outputBasename()` defaults to `E{COM_ENERGY}_TDR.P{PROCESS_NAME}.Gwhizard-{WHIZARD_VERSION}.{POLARIZATION_KEY}.{OUTPUT_INDEX}`. A `WhizardOption` can set another format string as `output_name`; it may use the same fields and all keys of its `kwargs`, e.g. `E{COM_ENERGY}-{BEAM_LABEL}.P{PROCESS_NAME}...` with `kwargs = {'BEAM_LABEL': 'SetA'}`. The names of all runs of a configuration must differ, and should keep `.Gwhizard-{WHIZARD_VERSION}.`, by which `WhizardTaskReport` finds the working directories.
+The templates are taken from the `whizard_template_dir` of the configuration. It is required: the templates in `hep_workflows/resources/whizard_template` are examples only.
+
+#### Templates
+
+Lines starting with `$INTEGRATE_ONLY` are only part of the integration file, lines starting with `$SIMULATE_ONLY` only of the event generation file. All other lines are part of both:
+
+```
+$INTEGRATE_ONLY seed = $SEED
+$INTEGRATE_ONLY integrate ( $PROCESS_NAME )
+$SIMULATE_ONLY n_events = $NEVENTS
+$SIMULATE_ONLY $sample = "$OUTPUT_NAME"
+$SIMULATE_ONLY simulate ( $PROCESS_NAME ) { ?polarized_events = true }
+```
+
+Whizard reuses the grids as long as everything evaluated up to `integrate`/`simulate` describes the same setup. Hence:
+
+- `$NEVENTS`, `$OUTPUT_NAME` and `$OUTPUT_INDEX` may only be used in `$SIMULATE_ONLY` lines, not even in comments of other lines (comments are not parsed).
+- `$SIMULATE_ONLY` lines and `sindarin_post_hook` must not change anything the integration depends on. Whizard does not notice every such change: the value of a user variable used in `cuts` (`real default_Mll_cut = 20 GeV`) is not part of the checksum of the grids, unlike the cut expression, so the event generation would silently use the grids and cross-section of the other cut.
+- A placeholder is the longest name of letters, digits and underscores after `$`: `$PROCESS_NAME_lib` is not `$PROCESS_NAME` followed by `_lib`. Concatenate in sindarin instead (`"$PROCESS_NAME" & "_lib"`).
+- All runs with the same process, polarization and Whizard version share one integration, so their integration files must not differ; otherwise give the processes different names.
+
+#### Change detection
+
+The output of a `WhizardIntegration` branch is `fingerprint.<fingerprint>.json` in its directory, written last. The fingerprint is a hash of the integration file, the other files of the template directory, the Whizard version and an imported integration. Blank lines, comment lines and trailing whitespace do not count. Once it changes, e.g. after editing a statement of the template, the integration is done again. Events generated before are kept.
+
+#### Seeds
+
+The seed of the integration is `$SEED`, 814995 unless set in the `kwargs` of a `WhizardOption`. `seed = $SEED` is inserted before `integrate`/`simulate` if the template does not set it; other seeds are rejected in the event generation.
+
+The seeds of the event generation are derived from the name of the integration and `OUTPUT_INDEX`. They are unique and do not change when the steering files are edited. (Whizard only uses seeds modulo 2^15 and, without a seed, the clock, so random seeds would give identical samples for some iterations.)
+
+- To add events to a sample from another tag, set `first_output_index` of the `WhizardOption` to continue after its last `OUTPUT_INDEX`.
+- For samples generated with other seeds, the offset of the seeds of an integration (its `seed_offset` in the manifest) can be set: `{ 'WhizardSteeringFileConstructor': { 'generation_seed_offsets': { '<PROCESS_NAME>-<POLARIZATION_KEY>-<WHIZARD_VERSION>': <offset> } } }`.
+
+#### Resources and Whizard version
+
+The resources of the batch jobs are `request_memory_mb` (default 3000), `request_cpus` and `request_runtime_h` of `BaseWorkflowTask`, independent of the batch system. They can be set through `task_kwargs`, e.g. `{ 'WhizardEventGeneration': { 'request_memory_mb': 5000 }, 'WhizardIntegration': { 'request_cpus': 8 } }` (`'WhizardBaseTask'` for both Whizard tasks, `'BaseWorkflowTask'` for all tasks).
+
+- They are read when the jobs are submitted. A function of the task in `task_kwargs` is then called with the workflow task: it may use its parameters (e.g. `--branches`), but not `branch_data`.
+- `request_cpus` is also the number of OpenMP threads (default 1).
+- `request_runtime_h` requests that runtime in hours from the first attempt on; `--runtime-multiplier` scales it. Without it, long integrations need `--runtime-multiplier`, e.g. `law run WhizardIntegration --tag=<tag> --runtime-multiplier=20` for 60 h (20 × `max_runtime` of 3 h).
+
+Whizard runs in the environment law runs in, unless `task_kwargs` sets a setup command, e.g. to use the Whizard version of an existing production: `{ 'WhizardEnvironment': { 'whizard_setup': 'source /cvmfs/sw.hsf.org/key4hep/setup.sh -r 2026-04-08' } }`.
+
+- Every Whizard call then runs after this command in a clean environment (`env -i`, keeping `HOME`, `USER`, `TMPDIR` and a few others), as the key4hep setup refuses to run in an environment it already set up.
+- Set it for `WhizardEnvironment`, i.e. all Whizard tasks: the version is part of the output and integration names, and both tasks fail if their version differs from the one of the steering files.
+
+#### Importing an existing integration
+
+Set `import_grids` of the `WhizardOption` to the directory of the integration, a format string like `output_name`, e.g. `'/path/E{COM_ENERGY}.{PROCESS_NAME}.{POLARIZATION_KEY}'`. Use the Whizard version of the production (`whizard_setup`).
+
+`WhizardIntegration` then copies its grids (`*.vg2`) and phase space configurations (`*.phs`) and only builds the process library. It fails if Whizard integrates again or changes them, i.e. if the setup differs from the production.
+
+Both steering files get the `imported_grid_settings` of `WhizardSteeringFileConstructor` at their top. The defaults are:
+
+- `?omega_openmp = false`: it is true by default in OpenMP builds such as key4hep's, and the process checksums of OpenMP and non-OpenMP builds (e.g. MPI) differ otherwise.
+- `?check_grid_file = false`: the checksum in the grid header includes the beam setup verbatim, e.g. the path of the circe2 file. The checks of process, model and phase space stay on.
+
+Other settings can be given through `task_kwargs`, e.g. for a production made with an OpenMP build: `{ 'WhizardSteeringFileConstructor': { 'imported_grid_settings': '?check_grid_file = false\n' } }`.
+
+#### Output names and use without an AnalysisConfiguration
+
+`outputBasename()` defaults to `E{COM_ENERGY}_TDR.P{PROCESS_NAME}.Gwhizard-{WHIZARD_VERSION}.{POLARIZATION_KEY}.{OUTPUT_INDEX}`. The `output_name` of a `WhizardOption` sets another format string. It may use the same fields, `WHIZARD_VERSION_TAG` (the version with underscores, as in the ILC productions: `Gwhizard-3_1_5`) and all keys of its `kwargs`, e.g. `E{COM_ENERGY}-{BEAM_LABEL}.P{PROCESS_NAME}...` with `kwargs = {'BEAM_LABEL': 'SetA'}`. The names of all runs of a configuration must differ and should keep `.Gwhizard-{WHIZARD_VERSION}.`, by which `WhizardTaskReport` finds the working directories.
+
+Without an `AnalysisConfiguration`, the runs are defined by subclassing:
+
+1. Override `whizard_option_branches` and `whizard_template_dir` in a subclass of `WhizardSteeringFileConstructor`.
+2. Set it as `steering_files_task` of a subclass of `WhizardIntegration`.
+3. Set that as `integration_task` of a subclass of `WhizardEventGeneration`.
+
+`hep_workflows/configs/test_e550_bbbb.py` is an example, including the overrides for `FastSimSGV`.
 
 ### FastSimSGV
 
@@ -181,7 +253,7 @@ Maybe the most useful feature of this repository is that the whole flow from eve
 
 An `AnalysisConfiguration` can supply options for event generation or, alternatively, a list of generated event files, parameters for simulation and reconstruction in Marlin. Each configuration has a unique `tag` property, which allows to run tasks one after another using a syntax `law run <TASK_NAME> --tag=<TAG>`. The correct order of tasks is:
 
-1. WhizardEventGeneration
+1. WhizardEventGeneration (requires WhizardSteeringFileConstructor and WhizardIntegration)
 2. FastSimSGV
 3. RawIndex
 4. RecoRuntime

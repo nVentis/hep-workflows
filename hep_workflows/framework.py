@@ -324,6 +324,11 @@ class AnalysisConfiguration:
     # where one entry is for each process to generate
     whizard_options:Optional[list[WhizardOption]] = None
 
+    # directory of the sindarin templates of all whizard_options (their sindarin_file) and of the files they read, e.g.
+    # beam spectra; all files but the .sin files are copied to each Whizard run. Environment variables are expanded.
+    # Required with whizard_options: the Whizard tasks fail if it is None. The templates in hep_workflows/resources/whizard_template
+    # are examples only
+    whizard_template_dir:str|None = None
     
     task_dependencies:dict[str, list[Callable[['AnalysisConfiguration', 'Task'], dict[str, 'Task']]]] = {
         'FastSimSGV': [

@@ -1,5 +1,5 @@
 from .framework import AnalysisConfigurationRegistry, AnalysisConfiguration, HTCondorWorkflow, BaseWorkflowTask, configurations, EVENT_SIM_ENUM, RECO_ANA_RUNMODES
-from .tasks_generator import WhizardEventGeneration, WhizardSteeringFileConstructor
+from .tasks_generator import WhizardEventGeneration, WhizardIntegration, WhizardSteeringFileConstructor
 from .tasks_index import AbstractIndex, GeneratorIndex, RawIndex, AnalysisIndex
 from .tasks_reco_ana import AbstractRecoAna, RecoAnaBaseJob, RecoAbstract, AnalysisAbstract, \
     RecoRuntime, RecoFinal, AnalysisRuntime, AnalysisFinal
