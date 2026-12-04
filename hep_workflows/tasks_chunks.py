@@ -6,19 +6,10 @@ import luigi, law
 import numpy as np
 
 class AbstractCreateChunks(BaseTask):
-    """Base class for CreateChunks tasks
-    Require a luigi.IntParameter jobtime for the target job runtime
-    in seconds.
-
-    Args:
-        BaseTask (_type_): _description_
-
-    Raises:
-        NotImplementedError: _description_
-
-    Returns:
-        _type_: _description_
-    """
+    """Splits the samples of an index into chunks, the branches of a Final task, whose runtime fits jobtime (seconds,
+    a luigi.IntParameter of the subclass), using the time per event measured by a Runtime task. requires() returns the
+    index task, the Runtime task and optionally the chunks task of the previous stage, whose chunks are then grouped
+    back by sample (MANY_TO_MANY instead of ONE_TO_MANY)."""
     fraction:float = cast(float, luigi.FloatParameter(description='Ratio of available events (as estimated from AbstractIndex task)', default=1.))
     
     overview:bool = cast(bool, luigi.BoolParameter(description='Whether or not to force showing the overview when the task is already done.', default=False))
@@ -151,6 +142,8 @@ second a task implementing AbstractRecoAna
         return complete
 
 class CreateRecoChunks(AbstractCreateChunks):
+    """Chunks of RecoFinal, from RawIndex and RecoRuntime"""
+
     jobtime:int = cast(int, luigi.IntParameter(description='Maximum runtime of each job. Uses DESY NAF defaults for the vanilla queue.', default=7200))
     
     T_STARTUP = 16
@@ -161,6 +154,8 @@ class CreateRecoChunks(AbstractCreateChunks):
         return [ RawIndex.req(self), RecoRuntime.req(self) ]
 
 class CreateAnalysisChunks(AbstractCreateChunks):
+    """Chunks of AnalysisFinal, from AnalysisIndex and AnalysisRuntime; groups the chunks of RecoFinal back by sample"""
+
     jobtime:int = cast(int, luigi.IntParameter(description='Maximum runtime of each job. Uses DESY NAF defaults for the vanilla queue.', default=1800))
     
     T_STARTUP = 2
@@ -172,7 +167,9 @@ class CreateAnalysisChunks(AbstractCreateChunks):
 
 
 class CreateDDSimChunks(AbstractCreateChunks):
-    # kept below HTCondorWorkflow.max_runtime's default of 3h (see framework.py) - a jobtime
+    """Chunks of DDSimFinal, from GeneratorIndex and DDSimRuntime"""
+
+    # kept below BaseWorkflowTask.max_runtime's default of 3h (see utils/tasks/BaseWorkflowTask.py) - a jobtime
     # exceeding that plans chunks that can outrun the reserved htcondor runtime, which condor
     # then holds with "Job runtime longer than reserved"
     jobtime:int = cast(int, luigi.IntParameter(description='Maximum runtime of each ddsim job, in seconds.', default=7200))
@@ -188,6 +185,9 @@ class CreateDDSimChunks(AbstractCreateChunks):
         return [ GeneratorIndex.req(self), DDSimRuntime.req(self) ]
 
 class CreateLowLevelRecoChunks(AbstractCreateChunks):
+    """Chunks of LowLevelRecoFinal, from LowLevelRecoIndex and LowLevelRecoRuntime; groups the chunks of DDSimFinal
+    back by sample"""
+
     jobtime:int = cast(int, luigi.IntParameter(description='Maximum runtime of each low-level reconstruction job, in seconds.', default=3600))
 
     # k4run/geometry-loading startup overhead, in seconds

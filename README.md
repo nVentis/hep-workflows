@@ -1,6 +1,6 @@
 # hep-workflows
 
-This repository includes [luigi](https://github.com/spotify/luigi) and [law](https://github.com/riga/law) workflow implementations of common HEP workloads such as event generation, simulation and reconstruction.
+This repository includes [luigi](https://github.com/spotify/luigi) and [law](https://github.com/riga/law) workflow implementations of common HEP workloads such as event generation in Whizard, detector simulation (ddsim or SGV) and reconstruction (Gaudi or Marlin).
 
 ## Setup
 
@@ -55,6 +55,51 @@ Tasks are executed on the current node.
 Workflows are executed on a cluster (here, so far only HTCondor is supported). They inherit `BaseWorkflowTask`, which defines what a job requests (memory, cpus, runtime, see below) independent of the batch system, and the workflow classes they can run as, the first being the default: `class MyTask(BaseWorkflowTask, HTCondorWorkflow, law.LocalWorkflow)`. `HTCondorWorkflow` writes the requests to the HTCondor job file; another batch system needs its own such class.
 
 Tasks and workflows may depend on each other. If a task/workflow has an `output()` method, it can be used to define _targets_. Only once all targets exist, a task is only considered done. If a task `B` depends on a task `A` which provides targets, `B` can use them as inputs.
+
+## Configurations
+
+Maybe the most useful feature of this repository is that the whole flow from event generation in Whizard, detector simulation in SGV or ddim, to analysis in Marlin or Gaudi is covered when you use common configuration sets. For this, you need to register an `AnalysisConfiguration` in the `configurations` object from `framework.py`.
+
+An `AnalysisConfiguration` can supply options for event generation or, alternatively, a list of generated event files, parameters for simulation and reconstruction in Marlin. Each configuration has a unique `tag` property, which allows to run tasks one after another using a syntax `law run <TASK_NAME> --tag=<TAG>`. The correct order of tasks is:
+
+1. WhizardEventGeneration (requires WhizardSteeringFileConstructor and WhizardIntegration)
+2. FastSimSGV
+3. RawIndex
+4. RecoRuntime
+5. CreateRecoChunks
+6. RecoFinal
+7. AnalysisIndex
+8. AnalysisRuntime
+9. CreateAnalysisChunks
+10. AnalysisFinal
+
+`RecoFinal` is supposed to run high-level reconstruction (e.g. isolated lepton ID, jet clustering, flavor tagging) while `AnalysisFinal` may run analysis-specific code (e.g. kinematic fits). Both may run either in Gaudi with EDM4hep or Marlin with LCIO data.   
+
+You can also specify to start with the final task `AnalysisFinal`, `law` will figure out the rest for you and start with the first non-finished task/workflow.
+
+For configurations with `simulation = EVENT_SIM_ENUM.FULL_DDSIM` (see [Full simulation](#full-simulation-ddsim-and-k4run-based-reconstruction-and-analysis)), steps 2-10 above are replaced by:
+
+2. GeneratorIndex
+3. DDSimRuntime
+4. CreateDDSimChunks
+5. DDSimFinal
+6. LowLevelRecoIndex
+7. LowLevelRecoRuntime
+8. CreateLowLevelRecoChunks
+9. LowLevelRecoFinal
+
+and the following steps are appended (the same tasks as for fast simulation; with `high_level_reco`/`analysis = RECO_ANA_RUNMODES.K4RUN` they run Gaudi steering files via k4run instead of Marlin):
+
+10. RawIndex
+11. RecoRuntime
+12. CreateRecoChunks
+13. RecoFinal
+14. AnalysisIndex
+15. AnalysisRuntime
+16. CreateAnalysisChunks
+17. AnalysisFinal
+
+Examples are in `hep_workflows/configs`.
 
 ### Runtime escalation / multiplier
 
@@ -150,18 +195,60 @@ This workflow runs [SGV](https://gitlab.desy.de/mikael.berggren/sgv) fast simula
 For each input `LCIO` file, exactly one output `LCIO` file is written.
 
 ### GeneratorIndex / RawIndex / AnalysisIndex
-TODO: Documentation
 
-`RawIndex` indexes the input of the high-level reconstruction, i.e. the files given by `AnalysisConfiguration.high_level_reco_input_files`; for legacy reasons, this defaults to `slcio_files` (only meaningful for fast-sim workflows, where it defaults to the output of `FastSimSGV`), and all internal code uses `high_level_reco_input_files`. `GeneratorIndex` is the equivalent for the generator-level LCIO files `AnalysisConfiguration.generator_files` which are the input to the simulation, i.e. a requirement of both `FastSimSGV` (if the generator files are known, i.e. `whizard_options` are given) and `DDSim*`. `generator_files` defaults to the output of `WhizardEventGeneration` if `whizard_options` are given; otherwise (full-sim only) it must be set. When the files are edm4hep files (`low_level_reco`/`high_level_reco = RECO_ANA_RUNMODES.K4RUN`, see [Stages](#stages-low_level_reco-high_level_reco-analysis)), `RawIndex` and `AnalysisIndex` index them instead of LCIO files: since these do not carry the physics process bookkeeping Whizard writes into LCIO, process/polarization/event numbers are read from the `meta.json` sidecar each job writes, and cross-sections from the index of the previous stage (`GeneratorIndex` for `RawIndex`, `RawIndex` for `AnalysisIndex`; required as `upstream_index`).
+The index tasks (`AbstractIndex`) read a set of files and write two indices to `$DATA_PATH/<task>/<tag>/`, as `.npy` and `.csv`:
+
+- `samples`: each file with its location, number of events, process and polarization (`proc_pol`) and MCParticle collection.
+- `processes`: each process and polarization with its cross-section.
+
+Each index covers one stage:
+
+| Task | Indexes | Used by |
+|---|---|---|
+| `GeneratorIndex` | the generator-level LCIO files `generator_files` (default: the output of `WhizardEventGeneration`, if `whizard_options` are given; must be set for full simulation without them) | `FastSimSGV`, `DDSim*` |
+| `RawIndex` | the input of the high-level reconstruction, `high_level_reco_input_files` (default: `slcio_files`, for legacy reasons; for fast simulation the output of `FastSimSGV`, for full simulation that of `LowLevelRecoFinal`) | `RecoRuntime`, `CreateRecoChunks`, `RecoFinal` |
+| `AnalysisIndex` | the output of `RecoFinal` | `AnalysisRuntime`, `CreateAnalysisChunks`, `AnalysisFinal` |
+
+LCIO files carry the process bookkeeping Whizard writes. edm4hep files (`K4RUN` stages, see [Stages](#stages-low_level_reco-high_level_reco-analysis)) do not: their process, polarization and event numbers are read from the `meta.json` sidecar each job writes, and the cross-sections from the index of the previous stage (`GeneratorIndex` for `RawIndex`, `RawIndex` for `AnalysisIndex`), required as `upstream_index`.
+
+`--overview` prints the overview of a finished index again.
 
 ### RecoAnaBaseJob
-TODO: Documentation
+
+The base of the reconstruction and analysis workflows (`RecoRuntime`/`RecoFinal`, `AnalysisRuntime`/`AnalysisFinal` and, for full simulation, the low-level reconstruction). Depending on the stage in the configuration, a branch runs Marlin or k4run with the task's `steering_file` on its input. It writes:
+
+- a working directory, holding everything the steering file writes and a `meta.json` sidecar (runtime, number of events, process, ...);
+- the `output_file` of the steering file, moved next to it (e.g. `reco.slcio`, `AIDA.root`).
+
+The task attributes are set per configuration through `task_kwargs`, for any class of the inheritance chain: `'RecoAnaBaseJob'` (all), `'RecoAbstract'` (`RecoRuntime`/`RecoFinal`) or `'AnalysisAbstract'` (`AnalysisRuntime`/`AnalysisFinal`). An entry is a dict or a function of the task returning one. Examples:
+
+- `steering_file`, `output_file`;
+- the output checks `check_output_lcio_files`, `check_output_root_ttrees` and `check_output_files_exist`;
+- `debug_n_files_to_process`.
+
+The `constants` and `globals` of the configuration are passed as `--constant.K=V`/`--global.K=V` to Marlin and as `--K V` to k4run.
 
 ### RecoRuntime / AnalysisRuntime
-TODO: Documentation
+
+Runtime measurement. They run the steering file on the first `debug_n_files_to_process` files (default 3, `None` for all) of each process and polarization of their index, one branch per file, with all events (or `n_events_max` of the task). `CreateRecoChunks`/`CreateAnalysisChunks` derive the time per event from the `meta.json` of these runs.
+
+### CreateRecoChunks / CreateAnalysisChunks
+
+These split the samples of the index into chunks (the branches of the Final task) whose runtime fits `--jobtime`, using:
+
+- the time per event measured by the Runtime task, minus the start-up time (`T_STARTUP`);
+- `--fraction`, the fraction of the available events to use (default 1).
+
+| Task | `--jobtime` default | Split |
+|---|---|---|
+| `CreateRecoChunks` | 7200 s | splits each sample into chunks of events (`ONE_TO_MANY`) |
+| `CreateAnalysisChunks` | 1800 s | groups the chunks of `RecoFinal` back by sample (`MANY_TO_MANY`) |
+
+`--max-events-per-chunk` additionally caps the events per chunk. The outputs (`chunks`, `runtime_analysis`, `time_per_event`, `process_normalization`, as `.npy` and `.csv`) are shown as an overview, which `--overview` prints again.
 
 ### RecoFinal / AnalysisFinal
-TODO: Documentation
+
+The production run. They process all events of the chunk plan, one branch per chunk of `CreateRecoChunks`/`CreateAnalysisChunks`. `AnalysisIndex` indexes the output of `RecoFinal`.
 
 ### Full simulation (ddsim) and k4run based reconstruction and analysis
 
@@ -246,49 +333,6 @@ To run the tests in the image locally:
     docker buildx build --allow security.insecure -t hep-workflows .
     docker run --privileged -it hep-workflows
     source hep_workflows/setup.sh && pytest -m "integration" -k fast-marlin
-
-## Configurations
-
-Maybe the most useful feature of this repository is that the whole flow from event generation to analysis in Marlin is covered when you use common configuration sets. For this, you need to register an `AnalysisConfiguration` in the `configurations` object from `framework.py`.
-
-An `AnalysisConfiguration` can supply options for event generation or, alternatively, a list of generated event files, parameters for simulation and reconstruction in Marlin. Each configuration has a unique `tag` property, which allows to run tasks one after another using a syntax `law run <TASK_NAME> --tag=<TAG>`. The correct order of tasks is:
-
-1. WhizardEventGeneration (requires WhizardSteeringFileConstructor and WhizardIntegration)
-2. FastSimSGV
-3. RawIndex
-4. RecoRuntime
-5. CreateRecoChunks
-6. RecoFinal
-7. AnalysisIndex
-8. AnalysisRuntime
-9. CreateAnalysisChunks
-10. AnalysisFinal
-
-You can also specify to start with the final task `AnalysisFinal`, `law` will figure out the rest for you and start with the first non-finished task/workflow.
-
-For configurations with `simulation = EVENT_SIM_ENUM.FULL_DDSIM` (see [Full simulation](#full-simulation-ddsim-and-k4run-based-reconstruction-and-analysis)), steps 2-10 above are replaced by:
-
-2. GeneratorIndex
-3. DDSimRuntime
-4. CreateDDSimChunks
-5. DDSimFinal
-6. LowLevelRecoIndex
-7. LowLevelRecoRuntime
-8. CreateLowLevelRecoChunks
-9. LowLevelRecoFinal
-
-and the following steps are appended (the same tasks as for fast simulation; with `high_level_reco`/`analysis = RECO_ANA_RUNMODES.K4RUN` they run Gaudi steering files via k4run instead of Marlin):
-
-10. RawIndex
-11. RecoRuntime
-12. CreateRecoChunks
-13. RecoFinal
-14. AnalysisIndex
-15. AnalysisRuntime
-16. CreateAnalysisChunks
-17. AnalysisFinal
-
-Examples are in `hep_workflows/configs`.
 
 ## Plugins
 

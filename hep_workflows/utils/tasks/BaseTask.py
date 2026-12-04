@@ -6,6 +6,9 @@ if TYPE_CHECKING:
     from ...framework import AnalysisConfiguration
 
 class BaseTask(law.Task):
+    """Base of all tasks: the tag of the AnalysisConfiguration (config) and the outputs in
+    $DATA_PATH/<task class>/<tag><postfix>/ (local_path, local_target, local_directory_target)"""
+
     tag = luigi.Parameter(
         default='test',
         description='Configuration set to run. Check framework.py')
