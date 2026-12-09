@@ -6,19 +6,28 @@ import os.path as osp
 from math import floor, ceil
 from typing import Optional, List, Iterable, cast
 from .preselection_analysis import sample_weight
+from .beams import suffix_lumi_ratio
 from copy import deepcopy
 from .filenames import splitext_mod
 
 def get_process_normalization(
         processes:np.ndarray,
         samples:np.ndarray,
-        RATIO_BY_TOTAL:Optional[float]=1.)->np.ndarray:
+        RATIO_BY_TOTAL:Optional[float]=1.,
+        luminosities:dict[str, float]|None=None)->np.ndarray:
     """Returns a np.ndarray with
+
+    The cross-sections (cross_sec) are those of processes, i.e. as in the indexed files. For beamstrahlung photons (B)
+    they are per luminosity of the colliding pair, not of e+e- (see utils.beams, LUMI_RATIO): with the luminosities of
+    the beam spectrum (e.g. AnalysisConfiguration.beam_spectrum['luminosities']), n_events_expected and event_weight are
+    rescaled to the e+e- luminosity; without, they are too high by 1/LUMI_RATIO for B samples.
 
     Args:
         processes (np.ndarray): _description_
         samples (np.ndarray): _description_
         RATIO_BY_TOTAL (Optional[float], optional): If None, will use all the data. Defaults to 1..
+        luminosities (dict[str, float], optional): luminosities per colliding pair (ee, eg, ge, gg) of the beam
+            spectrum, to rescale samples with real photons (B). Defaults to None, i.e. no rescaling.
 
     Returns:
         _type_: _description_
@@ -40,10 +49,11 @@ def get_process_normalization(
     # First find n_events_tot for each proc_pol
     for p in processes:
         process, proc_pol, cross_sec = p['process'], p['proc_pol'], p['cross_sec']
-        pol = p['pol_e'], p['pol_p']
         n_events_tot = samples[samples['proc_pol'] == proc_pol]['n_events'].sum()
-            
-        n_events_expected = sample_weight(cross_sec, pol, n_gen=1)
+
+        # weighted by the beam configuration in proc_pol (e.g. LR, WB), as pol_e/pol_p cannot tell photons apart
+        suffix = str(proc_pol).rsplit('_', 1)[1]
+        n_events_expected = sample_weight(cross_sec, suffix, n_gen=1, lumi_ratio=suffix_lumi_ratio(suffix, luminosities))
         event_weight = n_events_expected / n_events_tot
             
         results = np.append(results, np.array([

@@ -63,23 +63,23 @@ Maybe the most useful feature of this repository is that the whole flow from eve
 An `AnalysisConfiguration` can supply options for event generation or, alternatively, a list of generated event files, parameters for simulation and reconstruction in Marlin. Each configuration has a unique `tag` property, which allows to run tasks one after another using a syntax `law run <TASK_NAME> --tag=<TAG>`. The correct order of tasks is:
 
 1. WhizardEventGeneration (requires WhizardSteeringFileConstructor and WhizardIntegration)
-2. FastSimSGV
-3. RawIndex
-4. RecoRuntime
-5. CreateRecoChunks
-6. RecoFinal
-7. AnalysisIndex
-8. AnalysisRuntime
-9. CreateAnalysisChunks
-10. AnalysisFinal
+2. GeneratorIndex
+3. FastSimSGV
+4. RawIndex
+5. RecoRuntime
+6. CreateRecoChunks
+7. RecoFinal
+8. AnalysisIndex
+9. AnalysisRuntime
+10. CreateAnalysisChunks
+11. AnalysisFinal
 
 `RecoFinal` is supposed to run high-level reconstruction (e.g. isolated lepton ID, jet clustering, flavor tagging) while `AnalysisFinal` may run analysis-specific code (e.g. kinematic fits). Both may run either in Gaudi with EDM4hep or Marlin with LCIO data.   
 
 You can also specify to start with the final task `AnalysisFinal`, `law` will figure out the rest for you and start with the first non-finished task/workflow.
 
-For configurations with `simulation = EVENT_SIM_ENUM.FULL_DDSIM` (see [Full simulation](#full-simulation-ddsim-and-k4run-based-reconstruction-and-analysis)), steps 2-10 above are replaced by:
+For configurations with `simulation = EVENT_SIM_ENUM.FULL_DDSIM` (see [Full simulation](#full-simulation-ddsim-and-k4run-based-reconstruction-and-analysis)), step 3 (FastSimSGV) is replaced by:
 
-2. GeneratorIndex
 3. DDSimRuntime
 4. CreateDDSimChunks
 5. DDSimFinal
@@ -88,7 +88,7 @@ For configurations with `simulation = EVENT_SIM_ENUM.FULL_DDSIM` (see [Full simu
 8. CreateLowLevelRecoChunks
 9. LowLevelRecoFinal
 
-and the following steps are appended (the same tasks as for fast simulation; with `high_level_reco`/`analysis = RECO_ANA_RUNMODES.K4RUN` they run Gaudi steering files via k4run instead of Marlin):
+followed by the same tasks as for fast simulation (with `high_level_reco`/`analysis = RECO_ANA_RUNMODES.K4RUN` they run Gaudi steering files via k4run instead of Marlin):
 
 10. RawIndex
 11. RecoRuntime
@@ -98,6 +98,8 @@ and the following steps are appended (the same tasks as for fast simulation; wit
 15. AnalysisRuntime
 16. CreateAnalysisChunks
 17. AnalysisFinal
+
+Configurations that only generate events set `simulation = None`: they run up to and including `GeneratorIndex` and need no `sgv_inputs` (giving it is an error).
 
 Examples are in `hep_workflows/configs`.
 
@@ -143,7 +145,7 @@ The output of a `WhizardIntegration` branch is `fingerprint.<fingerprint>.json` 
 
 #### Seeds
 
-The seed of the integration is `$SEED`, 814995 unless set in the `kwargs` of a `WhizardOption`. `seed = $SEED` is inserted before `integrate`/`simulate` if the template does not set it; other seeds are rejected in the event generation.
+`$SEED` is a placeholder for the seed in the sindarin file: in the integration file 814995 unless set by `integration_seed` of a `WhizardOption` (not `kwargs`), in the event generation file the generation seed (see below). Unless the template sets `seed = $SEED`, it is inserted before the first `integrate`/`simulate`; a template that sets another seed is rejected.
 
 The seeds of the event generation are derived from the name of the integration and `OUTPUT_INDEX`. They are unique and do not change when the steering files are edited. (Whizard only uses seeds modulo 2^15 and, without a seed, the clock, so random seeds would give identical samples for some iterations.)
 
@@ -175,6 +177,50 @@ Both steering files get the `imported_grid_settings` of `WhizardSteeringFileCons
 - `?check_grid_file = false`: the checksum in the grid header includes the beam setup verbatim, e.g. the path of the circe2 file. The checks of process, model and phase space stay on.
 
 Other settings can be given through `task_kwargs`, e.g. for a production made with an OpenMP build: `{ 'WhizardSteeringFileConstructor': { 'imported_grid_settings': '?check_grid_file = false\n' } }`.
+
+#### Beam configurations: photon-photon and electron-photon processes
+
+The keys of `iters_per_polarization` (`POLARIZATION_KEY`) name the beam configuration, one letter per side, as in the ILC productions (see `hep_workflows/utils/beams.py`):
+
+| Letter | Meaning | Beam | Structure function | Polarization |
+|---|---|---|---|---|
+| `L`, `R` | polarized e-/e+ | `e1`/`E1` | `isr` | -1 / +1 |
+| `U` | unpolarized e-/e+ | `e1`/`E1` | `isr` | none |
+| `W` | virtual photon (EPA) | `e1`/`E1` | `epa` | none |
+| `B` | real beamstrahlung photon | `A` | `none` | none |
+
+Without `iters_per_polarization`, the default runs are `eL.pL`, `eL.pR`, `eR.pL`, `eR.pR` (see `DEFAULT_POLARIZATION_KEYS`). Photon-photon processes (`A, A => ...`) use `eW.pW`, `eW.pB`, `eB.pW`, `eB.pB`; electron-photon (`e1, A => ...`) uses `eL.pW`, `eL.pB`, `eR.pW`, `eR.pB`; positron-photon (`A, E1 => ...`) uses `eW.pL`, `eB.pL`, `eW.pR`, `eB.pR`. Each key has its own integration. A process whose initial state does not fit the key is rejected.
+
+One template serves all beam configurations through these placeholders:
+
+```
+beams = $BEAMS => circe2 => $BEAM_SF
+$circe2_file = "$CIRCE2_FILE"
+beams_pol_density = @($BEAMPOL1),@($BEAMPOL2)
+?isr_handler = $ISR_HANDLER
+?epa_handler = $EPA_HANDLER
+logical ?bmrem_both = $BMREM_BOTH            ! sides with an EPA beam remnant, e.g. to exclude it from cuts
+logical ?bmrem_electron = $BMREM_ELECTRON
+logical ?bmrem_positron = $BMREM_POSITRON
+```
+
+`$INITIAL_STATE` is the colliding pair (e.g. `e1, A`). `$CIRCE2_FILE` comes from `AnalysisConfiguration.beam_spectrum`, the spectrum of all runs of the configuration (another spectrum needs another configuration). It holds one circe2 file per colliding pair, relative to the template directory, plus the luminosities of those pairs:
+
+```python
+beam_spectrum = {
+    'circe2_files': { 'ee': '250_SetA_ee024.circe', 'eg': '250_SetA_eg024.circe',
+                      'ge': '250_SetA_ge024.circe', 'gg': '250_SetA_gg024.circe' },
+    'luminosities': { 'ee': 1.720e34, 'eg': 0.9043e34, 'ge': 0.9081e34, 'gg': 0.7460e34 },  # per bunch crossing
+}
+```
+
+Each circe2 photon spectrum is normalized to one, so Whizard's cross-section of runs with real photons (`B`) is per luminosity of their pair. The factor converting it to the e+e- luminosity, `L_pair / L_ee`, is the `lumi_ratio` of the integration in the manifest. It is 1 for all other runs, and it is not yet applied to the cross-section that Whizard writes into the LCIO files. Virtual photons need no factor, since the EPA flux is part of the structure function.
+
+Note for Whizard versions < 3.0.3: the ILC MC productions multiplied the cross-section of EPA (`W`) processes by 2 per EPA side (`weight = 2` or `weight = 4` in their sindarins) to work around a bug. With current key4hep versions (Whizard >= 3.0.3), make sure *not* to include these, otherwise cross-sections are 2 or 4 times too high.
+
+`hep_workflows/configs/test_e250_photons.py` is an example: one template for all beam configurations (`resources/whizard_template_photons/whizard.photons250.sin`), a synthetic beam spectrum, whose small circe2 files its `setup()` builds with Whizard's `circe2_tool` (no download, nothing in the repository), and seven beam configurations (`eW.pW`, `eB.pB`, `eW.pB`, `eL.pW`, `eL.pB`, `eW.pR`, `eB.pR`) with tiny processes and 10 events each. It has no simulation (`simulation = None`); CI runs it up to `GeneratorIndex` (`test_integration_photons.py`, about a minute).
+
+Files the template includes must be in a subdirectory of the template directory (e.g. `include("sindarins/cuts.sin")`): `.sin` files at its top level are not copied to the runs.
 
 #### Output names and use without an AnalysisConfiguration
 
@@ -210,6 +256,12 @@ Each index covers one stage:
 | `AnalysisIndex` | the output of `RecoFinal` | `AnalysisRuntime`, `CreateAnalysisChunks`, `AnalysisFinal` |
 
 LCIO files carry the process bookkeeping Whizard writes. edm4hep files (`K4RUN` stages, see [Stages](#stages-low_level_reco-high_level_reco-analysis)) do not: their process, polarization and event numbers are read from the `meta.json` sidecar each job writes, and the cross-sections from the index of the previous stage (`GeneratorIndex` for `RawIndex`, `RawIndex` for `AnalysisIndex`), required as `upstream_index`.
+
+The suffix of `proc_pol` is the beam configuration, one letter per side (see [Beam configurations](#beam-configurations-photon-photon-and-electron-photon-processes)): `LL`, `LR`, `RL`, `RR` and `NN` (unpolarized) for e+e-, and with photons e.g. `LB` (`eL.pB`), `WB` (`eW.pB`), `BB`. The LCIO header cannot tell photons apart: it has polarization 0 for virtual and real photons and unpolarized leptons alike. The index therefore takes the beam key from the file name (e.g. `.eW.pB.`, as in ILC productions), else from the `meta.json` sidecar, else from the header polarization. The key must agree with the header polarization. The cross-section is always the one in the file. For beamstrahlung photons (`B`) it is therefore per luminosity of the colliding pair, not of e+e-, as in the ILC productions; `combined_cross_section` and `get_process_normalization` rescale it to the e+e- luminosity if given the luminosities of the beam spectrum (`luminosities=config.beam_spectrum['luminosities']`), and `sample_weight` if given `lumi_ratio` (see `suffix_lumi_ratio`); without, their results for `B` samples are too high by `1 / lumi_ratio`.
+
+Both indices have, as their last columns, `beam_type_e` and `beam_type_p`: what collides on each side, derived from the suffix, as `utils.beams.BeamType` (`LEPTON` = 0, `VIRTUAL_PHOTON` = 1 for EPA, `BEAMSTRAHLUNG` = 2). The polarization of a lepton stays in `pol_e`/`pol_p`, so `L`, `R` and `N` are `LEPTON` with -1, +1 and 0. They are for selections, e.g. `samples[samples['beam_type_p'] == BeamType.BEAMSTRAHLUNG]`; weights use `proc_pol`. Read indices with `ProcessIndex.read_processes`/`read_samples` instead of `np.load`: indices written before these columns existed get them from `proc_pol`.
+
+Samples are weighted per beam configuration (`sample_weight` with the suffix, `combined_cross_section`). A lepton side contributes (1 ∓ P)/2, as before, and a photon side 1. All beam configurations of a process add up, e.g. `aa_2f_z_h` with `WW`, `WB`, `BW` and `BB`.
 
 `--overview` prints the overview of a finished index again.
 
@@ -295,13 +347,14 @@ An example for all of this is `hep_workflows/configs/test_e250_zh_full_k4run.py`
 
 ### Test configurations
 
-`hep_workflows/configs` contains small `AnalysisConfiguration`s (e+e- -> mu+mu- h at 250 GeV, two polarizations, 100 events each) that run the chain from `WhizardEventGeneration` to `RecoFinal` (the analysis stage is not covered). Together, they cover the combinations of simulation and framework per stage:
+`hep_workflows/configs` contains small `AnalysisConfiguration`s (e+e- -> mu+mu- h at 250 GeV, two polarizations, 100 events each). Except `test_e250_photons`, they all run the chain from `WhizardEventGeneration` to `RecoFinal` (the analysis stage is not covered). Together, they cover the combinations of simulation and framework per stage:
 
 | module | simulation | low-level reco | high-level reco | stack |
 |---|---|---|---|---|
 | `test_e250_zh_fast_marlin` | SGV | - | Marlin (`resources/marlin/high_level_reco.xml`) | release or nightly |
 | `test_e250_zh_fast_k4run` | SGV | - | k4run | nightly |
 | `test_e250_zh_full_k4run` | ddsim | k4run | k4run | nightly |
+| `test_e250_photons` | `None` (up to `GeneratorIndex`) | - | - | release or nightly |
 
 Each configuration installs its dependencies beyond CVMFS in `setup()` (see `configs/provisioning.py`) if `$SGV_DIR`/`$ILD_CONFIG_DIR` do not exist, to `$PROVISION_DIR` (default: `$HOME`). Note that SGV is compiled against the key4hep stack in use: it has to be reinstalled if the stack changes. The Python environment (`PYTHON_ENVIRONMENT_PATH`) is tied to the stack as well.
 
@@ -324,7 +377,7 @@ The integration tests (`tests/test_integration.py`) run `law` in a subprocess af
 
 ### Continuous integration
 
-`.github/workflows/ci.yml` builds the `Dockerfile` on every push to `main`, pull request and manual run, pushes the image to `ghcr.io/<owner>/<repo>` (tagged with the branch/PR and commit), and runs the tests in parallel jobs in exactly that image (referenced by digest): the unit tests, and one integration test job per test configuration (`fast-marlin`, `fast-k4run`, `full-k4run`).
+`.github/workflows/ci.yml` builds the `Dockerfile` on every push to `main`, pull request and manual run, pushes the image to `ghcr.io/<owner>/<repo>` (tagged with the branch/PR and commit), and runs the tests in parallel jobs in exactly that image (referenced by digest): the unit tests, and one integration test job per test configuration (`fast-marlin`, `fast-k4run`, `full-k4run`, `photons`).
 
 The image contains the repository, the `law` index (`law index`; `law run` does not find any task without it), the Python environment and SGV, which are tied to the key4hep stack. It also needs `libtirpc-devel`, which Whizard links its process libraries against. ILDConfig (large, independent of the stack) is not part of it: the configurations that need it clone it when the tests run. It is built with the latest key4hep nightly (`K4H_NIGHTLY=latest` is resolved to the weekday of the LCG `devkey-head` view and pinned in `hep_workflows/.env`, so that the tests use the stack the image was built with). CVMFS is mounted by `/mount.sh` (a step of the jobs, and a privileged `RUN` for the build, which needs `docker buildx build --allow security.insecure`). The build cache is deliberately not used: it cannot know about changes of the nightly. Pull requests from forks cannot push to the registry and are not tested.
 

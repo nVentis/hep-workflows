@@ -2,10 +2,11 @@ import numpy as np
 import pytest
 
 from hep_workflows.utils.ProcessIndex import ProcessIndex
+from hep_workflows.utils.beams import proc_pol_beam_types
 from hep_workflows.utils.preselection_analysis import combined_cross_section, get_pol_key, get_w_pol, sample_weight, w_prefacs
 
 def make_processes(cross_sections:dict[str, float])->np.ndarray:
-    return np.array([(i, proc_pol[:-3], proc_pol, 0, 0, cross_sec, 0., 0) for i, (proc_pol, cross_sec) in enumerate(cross_sections.items())],
+    return np.array([(i, proc_pol[:-3], proc_pol, 0, 0, cross_sec, 0., 0, *proc_pol_beam_types(proc_pol)) for i, (proc_pol, cross_sec) in enumerate(cross_sections.items())],
                     dtype=ProcessIndex.dtype_process)
 
 @pytest.mark.parametrize('pol, key', [((-1, -1), 'LL'), ((-1, 1), 'LR'), ((1, -1), 'RL'), ((1, 1), 'RR'), ((0, 0), 'NN'), ((0., 0.), 'NN')])

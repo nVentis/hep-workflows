@@ -1,8 +1,46 @@
+import json
 import os.path as osp
 import numpy as np
 from tqdm.auto import tqdm
 from multiprocessing import Pool
 from .preselection_analysis import get_pol_key
+from .beams import (KEY_LETTERS, beam_key_suffix, check_suffix, file_beam_key, lepton_polarization, proc_pol_beam_types,
+                    suffix_beam_types)
+from .filenames import splitext_mod
+
+def sample_beam_suffix(location:str, pol_em:float, pol_ep:float)->str:
+    """Suffix of proc_pol of a sample (see utils.beams), e.g. LR or WB. The LCIO header only has the polarization of the
+    lepton beams, which is 0 for photons, whether virtual (W) or real (B), and unpolarized leptons alike. To lift the
+    degeneracy, the beam configuration is taken from
+    1. the beam key in the file name, e.g. .eW.pB. (ILC productions, WhizardEventGeneration, and the files derived from
+       them which keep the name, e.g. of FastSimSGV),
+    2. else the proc_pol of the meta.json sidecar of the file (<name>/meta.json, e.g. of RecoFinal),
+    3. else the polarization in the header, as get_pol_key.
+    1. and 2. must agree with the polarization in the header."""
+    
+    key = file_beam_key(location)
+    source = 'file name'
+    suffix = None if key is None else beam_key_suffix(key)
+
+    if suffix is None:
+        sidecar = f'{splitext_mod(location)[0]}/meta.json'
+        if osp.isfile(sidecar):
+            with open(sidecar) as f:
+                proc_pol = json.load(f).get('proc_pol', '')
+            if '_' in proc_pol:
+                suffix = proc_pol.rsplit('_', 1)[1]
+                check_suffix(suffix)
+                source = sidecar
+
+    if suffix is None:
+        return get_pol_key(pol_em, pol_ep)
+
+    expected = tuple(lepton_polarization(KEY_LETTERS[letter]) for letter in suffix)
+    if expected != (pol_em, pol_ep):
+        raise Exception(f'The beam configuration {suffix} of {location} (from the {source}) needs the beam polarizations '
+                        f'{expected}, but its header has ({pol_em}, {pol_ep})')
+
+    return suffix
 
 class SampleMeta():   
     def __init__(self, process:str, n_events:int, run_number:int, \
@@ -148,7 +186,24 @@ def per_chunk(input_entry:tuple[int, list[str]]) -> tuple[int, list[tuple[str, b
     
     return (chunk_idx, result)
 
+# What collides on the electron and positron side (utils.beams.BeamType), derived from the suffix of proc_pol; the
+# last columns of both indices, missing in indices written before (see ProcessIndex.with_beam_types)
+BEAM_TYPE_FIELDS = [
+    ('beam_type_e', 'i'),
+    ('beam_type_p', 'i')
+]
+
 class ProcessIndex:
+    """Index of processes (one row per proc_pol, with its cross-section) and samples (one row per file).
+
+    Read the processes.npy and samples.npy of an index with read_processes and read_samples rather than np.load: they
+    add the columns beam_type_e and beam_type_p to legacy index npy files. On new files (created after 9th Dec 2026),
+    np.load() is save to use.
+
+    cross_sec is the cross-section in the file header, as Whizard computed it. For beamstrahlung photons (B) it is per
+    luminosity of the colliding pair, not of e+e- (see utils.beams, LUMI_RATIO). Multiply by LUMI_RATIO for the cross-
+    section per e+e- luminosity."""
+
     process_index: str = 'processes.json'
     samples_index: str = 'samples.json'
     
@@ -161,7 +216,9 @@ class ProcessIndex:
         ('pol_e', 'i'),
         ('pol_p', 'i'),
         ('location', '<U512'),
-        ('mcp_col_name', '<U24')]
+        ('mcp_col_name', '<U24'),
+        *BEAM_TYPE_FIELDS
+    ]
 
     dtype_process = [
         ('pid', 'i'),
@@ -172,7 +229,42 @@ class ProcessIndex:
         
         ('cross_sec', 'f'),
         ('cross_sec_err', 'f'),
-        ('generator_id', 'i')]
+        ('generator_id', 'i'),
+        *BEAM_TYPE_FIELDS
+    ]
+
+    @staticmethod
+    def with_beam_types(index:np.ndarray)->np.ndarray:
+        """takes an index (processes or samples) and makes sure the columns beam_type_e and beam_type_p exist. Primary
+        use case is when working with older indices written before these properties were added to ProcessIndex. They
+        are appended if not existent, derived from the suffix of proc_pol, e.g. both LEPTON for the e+e- suffixes LR
+        and NN; the other columns are kept unchanged. An index which has them is returned as it is.
+        """
+
+        names = index.dtype.names or ()
+        missing = [ field for field in BEAM_TYPE_FIELDS if field[0] not in names ]
+        if not missing:
+            return index
+
+        upgraded = np.empty(index.shape, dtype=[ (name, index.dtype.fields[name][0]) for name in names ] + missing)  # type: ignore[index]
+        for name in names:
+            upgraded[name] = index[name]
+
+        beam_types = np.array([ proc_pol_beam_types(str(proc_pol)) for proc_pol in index['proc_pol'] ], dtype='i').reshape(-1, 2)
+        upgraded['beam_type_e'] = beam_types[:, 0]
+        upgraded['beam_type_p'] = beam_types[:, 1]
+
+        return upgraded
+
+    @staticmethod
+    def read_processes(path:str)->np.ndarray:
+        """The processes of an index (processes.npy), with the columns beam_type_e and beam_type_p"""
+        return ProcessIndex.with_beam_types(np.load(path))
+
+    @staticmethod
+    def read_samples(path:str)->np.ndarray:
+        """The samples of an index (samples.npy), with the columns beam_type_e and beam_type_p"""
+        return ProcessIndex.with_beam_types(np.load(path))
     
     def __init__(self,
                  PROCESS_INDEX:str,
@@ -189,8 +281,8 @@ class ProcessIndex:
         self.STATE = 0
         
         if osp.isfile(PROCESS_INDEX) and osp.isfile(SAMPLE_INDEX):
-            self.processes = np.load(PROCESS_INDEX)
-            self.samples = np.load(SAMPLE_INDEX)
+            self.processes = self.read_processes(PROCESS_INDEX)
+            self.samples = self.read_samples(SAMPLE_INDEX)
             self.STATE = 1
         else:
             self.samples = np.empty(0, dtype=self.dtype_sample)
@@ -257,18 +349,21 @@ class ProcessIndex:
                 
             process = meta.process
             
-            proc_pol = f'{process}_{get_pol_key(pol_em, pol_ep)}'
+            suffix = sample_beam_suffix(location, pol_em, pol_ep)
+            proc_pol = f'{process}_{suffix}'
+            beam_type_e, beam_type_p = suffix_beam_types(suffix)
             
             if not proc_pol in self.processes['proc_pol']:
                 cx, cx_err = meta.crossSection, meta.crossSection_err
                 self.processes = np.append(self.processes, [np.array([
-                    (n_process, process, proc_pol, pol_em, pol_ep, cx, cx_err, meta.process_id)
+                    (n_process, process, proc_pol, pol_em, pol_ep, cx, cx_err, meta.process_id, beam_type_e, beam_type_p)
                 ], dtype=self.dtype_process)])
                 n_process += 1
                 
             if not location in self.samples['location']:
                 self.samples = np.append(self.samples, [np.array([
-                    (n_sample, meta.run, process, proc_pol, meta.nEvtSum, pol_em, pol_ep, location, meta.mcp_col_name)
+                    (n_sample, meta.run, process, proc_pol, meta.nEvtSum, pol_em, pol_ep, location, meta.mcp_col_name,
+                     beam_type_e, beam_type_p)
                 ], dtype=self.dtype_sample)])
                 n_sample += 1
                 

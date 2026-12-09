@@ -8,6 +8,7 @@ import warnings
 from unittest import mock
 
 from .utils.types import SGVOptions, WhizardOption
+from .utils.beams import BeamSpectrum
 from .utils.tasks import BaseTask
 # independent of the batch system; exported here for `from .framework import BaseWorkflowTask`
 from .utils.tasks.BaseWorkflowTask import BaseWorkflowTask
@@ -41,6 +42,9 @@ class EVENT_SIM_ENUM(str, Enum):
                             -> LowLevelRecoFinal]
                             -> RawIndex
                             -> RecoRuntime -> ...
+
+    None (AnalysisConfiguration.simulation = None): no simulation, e.g. for configurations that
+          only generate events (up to and including GeneratorIndex); sgv_inputs is then not used
 
     Args:
         str (_type_): _description_
@@ -301,8 +305,9 @@ class AnalysisConfiguration:
     sqrt_s:float
 
     # which simulation to use; only accepts items within EVENT_SIM_ENUM
-    # defaults to SGV fast simulation
-    simulation:ValidSimValue = 'fast_sgv'
+    # defaults to SGV fast simulation. None: no simulation, for configurations that only generate
+    # events (up to and including GeneratorIndex); sgv_inputs must then not be given
+    simulation:Optional[ValidSimValue] = 'fast_sgv'
 
     # which framework to use for the individual stages after the simulation; only accept items
     # within RECO_ANA_RUNMODES:
@@ -329,6 +334,12 @@ class AnalysisConfiguration:
     # Required with whizard_options: the Whizard tasks fail if it is None. The templates in hep_workflows/resources/whizard_template
     # are examples only
     whizard_template_dir:str|None = None
+
+    # circe2 beam spectrum and luminosities of the collider setup, per colliding pair (ee, eg, ge, gg), for the beam
+    # configurations with photons (e.g. eL.pB, eW.pW in iters_per_polarization; see hep_workflows.utils.beams).
+    # The files are relative to the event generator template dir (e.g. whizard_template_dir for Whizard).
+    # Only needed by templates using $CIRCE2_FILE and for real photons (B)
+    beam_spectrum:BeamSpectrum|None = None
     
     task_dependencies:dict[str, list[Callable[['AnalysisConfiguration', 'Task'], dict[str, 'Task']]]] = {
         'FastSimSGV': [
@@ -511,12 +522,17 @@ class AnalysisConfiguration:
 
     def validate_stages(self):
         """Normalizes simulation, low_level_reco, high_level_reco and analysis to enum members and checks that they are compatible"""
-        self.simulation = EVENT_SIM_ENUM(self.simulation)
-        
-        if self.simulation == EVENT_SIM_ENUM.FAST_SGV:
-            # SGV directly produces reconstructed particles
+        self.simulation = None if self.simulation is None else EVENT_SIM_ENUM(self.simulation)
+
+        if self.simulation is None and self.sgv_inputs is not None:
+            raise ValueError(f'sgv_inputs is given, but simulation is None in configuration <{self.tag}>; '
+                             f"set simulation = 'fast_sgv' or remove sgv_inputs")
+
+        if self.simulation != EVENT_SIM_ENUM.FULL_DDSIM:
+            # SGV directly produces reconstructed particles; without simulation, there is nothing to reconstruct
             if self.low_level_reco not in (None, RECO_ANA_RUNMODES.K4RUN):
-                warnings.warn(f'low_level_reco is ignored (set to None) for simulation = fast_sgv in configuration <{self.tag}>')
+                warnings.warn(f'low_level_reco is ignored (set to None) for simulation = '
+                              f'{None if self.simulation is None else self.simulation.value} in configuration <{self.tag}>')
 
             self.low_level_reco = None
         

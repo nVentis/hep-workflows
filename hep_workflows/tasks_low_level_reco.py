@@ -72,10 +72,11 @@ class LowLevelRecoIndex(BaseTask):
     def run(self):
         from .utils.edm4hep import edm4hep_event_count
         from .utils.ProcessIndex import ProcessIndex
+        from .utils.beams import proc_pol_beam_types
 
         inputs = self.input()
-        processes = np.load(inputs['generator_index'][0].path)
-        raw_samples = np.load(inputs['generator_index'][1].path)
+        processes = ProcessIndex.read_processes(inputs['generator_index'][0].path)
+        raw_samples = ProcessIndex.read_samples(inputs['generator_index'][1].path)
         chunks = np.load(inputs['sim_chunks'][0].path)
         sim_collection = inputs['full_sim']['collection']
 
@@ -88,7 +89,8 @@ class LowLevelRecoIndex(BaseTask):
 
             rows.append((
                 branch, int(src_sample['run_id']), str(row['process']), str(row['proc_pol']),
-                n_events, int(src_sample['pol_e']), int(src_sample['pol_p']), location, 'MCParticles'
+                n_events, int(src_sample['pol_e']), int(src_sample['pol_p']), location, 'MCParticles',
+                *proc_pol_beam_types(str(row['proc_pol']))
             ))
 
         samples = np.array(rows, dtype=ProcessIndex.dtype_sample)
@@ -105,9 +107,10 @@ class LowLevelRecoIndex(BaseTask):
     def printOverview(self):
         from law.util import colored
         from .utils.task_overviews import index_overview
+        from .utils.ProcessIndex import ProcessIndex
 
-        processes = np.load(str(self.output()[0].path))
-        samples = np.load(str(self.output()[1].path))
+        processes = ProcessIndex.read_processes(str(self.output()[0].path))
+        samples = ProcessIndex.read_samples(str(self.output()[1].path))
 
         self.publish_message(colored(index_overview(samples, processes, self), color='green', background='black'))
 

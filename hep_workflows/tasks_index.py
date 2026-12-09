@@ -55,7 +55,8 @@ class AbstractIndex(BaseTask):
             from .utils.edm4hep import index_edm4hep_files
 
             upstream_index = self.input()['upstream_index']
-            processes, upstream_samples = np.load(upstream_index[0].path), np.load(upstream_index[1].path)
+            processes = ProcessIndex.read_processes(upstream_index[0].path)
+            upstream_samples = ProcessIndex.read_samples(upstream_index[1].path)
             samples = index_edm4hep_files(files, processes, upstream_samples)
 
             np.save(str(temp_files[0].path), processes)
@@ -85,8 +86,8 @@ class AbstractIndex(BaseTask):
         from law.util import colored
         from .utils.task_overviews import index_overview
         
-        processes = np.load(str(self.output()[0].path))
-        samples = np.load(str(self.output()[1].path))
+        processes = ProcessIndex.read_processes(str(self.output()[0].path))
+        samples = ProcessIndex.read_samples(str(self.output()[1].path))
         
         self.publish_message(colored(index_overview(samples, processes, self), color='green', background='black'))
 

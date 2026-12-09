@@ -10,6 +10,7 @@ from law.util import flatten
 
 from .framework import BaseWorkflowTask, HTCondorWorkflow, configurations
 from .utils import ShellTask
+from .utils.ProcessIndex import ProcessIndex
 from .utils.filenames import splitext_mod
 from .utils.types import DDSimBranchValue
 
@@ -163,7 +164,7 @@ class DDSimBaseJob(AbstractDDSim):
                     config.task_kwargs['DDSimBaseJob']).items():
                 setattr(self, prop, value)
 
-        samples = np.load(self.input()['index_task'][1].path)
+        samples = ProcessIndex.read_samples(self.input()['index_task'][1].path)
 
         if not self.debug:
             # the calculated chunking (ONE_TO_MANY, single input file per branch) is used

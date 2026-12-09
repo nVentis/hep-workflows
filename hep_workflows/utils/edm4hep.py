@@ -54,6 +54,7 @@ def index_edm4hep_files(files: list[str], processes: 'np.ndarray', upstream_samp
     import json
     import numpy as np
     from .ProcessIndex import ProcessIndex
+    from .beams import proc_pol_beam_types
 
     rows = []
     for position, file in enumerate(files):
@@ -69,7 +70,8 @@ def index_edm4hep_files(files: list[str], processes: 'np.ndarray', upstream_samp
 
         rows.append((
             int(meta.get('branch', position)), int(upstream_rows['run_id'][0]), meta['process'], proc_pol,
-            int(meta['nEvtSum']), int(process_rows['pol_e'][0]), int(process_rows['pol_p'][0]), file, 'MCParticles'
+            int(meta['nEvtSum']), int(process_rows['pol_e'][0]), int(process_rows['pol_p'][0]), file, 'MCParticles',
+            *proc_pol_beam_types(proc_pol)
         ))
 
     samples = np.array(rows, dtype=ProcessIndex.dtype_sample)
