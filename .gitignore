@@ -3,3 +3,5 @@
 hep_workflows/.law
 *.pyc
 hep_workflows.egg-info/
+# circe2 files downloaded by the setup() of configs/test_e250_photons.py
+hep_workflows/resources/whizard_template_photons/*.circe

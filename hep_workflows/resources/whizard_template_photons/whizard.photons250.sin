@@ -1,0 +1,72 @@
+! Example template for the beam configurations with photons (see hep_workflows.utils.beams), e.g. eL.pB or eW.pW: one
+! template for all of them, the beam setup is given by the placeholders of beam_properties. Used by
+! hep_workflows/configs/test_e250_photons.py with tiny 2 -> 2 processes (process_definition) and few calls; not meant
+! for physics. The circe2 files of the ILC 250 GeV SetA beam spectrum are downloaded to this directory by setup() of
+! that configuration.
+!
+! Lines starting with $INTEGRATE_ONLY are only part of the integration, those with $SIMULATE_ONLY only of the event
+! generation (see WhizardSteeringFileConstructor).
+!
+! Use this file as starting point to base your own sindarin file on for usage with hep_workflows.
+! The other steering file under hep_workflows/resources/whizard_template do not include the different beam settings,
+! so they do not allow generating events with electron/positron-gamma and gamma-gamma settings. 
+!
+! Caution: The choice of cuts done here is purely technical. For a real physics analysis, they must be updated.
+!          In this example, they solely serve the purpose of getting the 2 -> 2 processes to integrate
+
+model = SM
+
+alias mus = e2:E2
+polarized e1, E1, e2, E2, A
+
+$PROCESS_DEFINITION
+
+sqrts = 250 GeV
+
+! beam setup: L/R/U are leptons with ISR, W virtual photons (EPA) and B beamstrahlung photons (circe2 photon spectrum)
+! BEAMS are the incoming particles, BEAM_SF is the beam structure function; both replaced by beam_properties and
+! tasks_generator
+beams = $BEAMS => circe2 => $BEAM_SF
+$circe2_design = "ILC"
+$circe2_file = "$CIRCE2_FILE"
+?circe2_polarized = false
+beams_pol_density = @($BEAMPOL1),@($BEAMPOL2)
+beams_pol_fraction = 1.0, 1.0
+
+! the ISR and EPA handlers are always set. they're ignored if a different beam setup is used in beams above 
+?isr_handler = $ISR_HANDLER
+?epa_handler = $EPA_HANDLER
+$isr_handler_mode = "recoil"
+$epa_handler_mode = "recoil"
+?isr_recoil = false
+?epa_recoil = false
+
+isr_alpha = 0.0072993
+isr_mass = 0.000511 GeV
+epa_alpha = 0.0072993
+epa_mass = 0.000511 GeV
+epa_q_max = 4 GeV
+epa_q_min = 0.1 GeV
+epa_x_min = 0.00001
+
+! which side has an EPA beam remnant (the e+/e- that radiated the virtual photon), e.g. to exclude it from cuts
+logical ?bmrem_both = $BMREM_BOTH
+logical ?bmrem_electron = $BMREM_ELECTRON
+logical ?bmrem_positron = $BMREM_POSITRON
+
+! keep the final state away from the beam axis. The subevents of cuts include the incoming particles, which have no
+! transverse momentum: "any" makes the cut act on the outgoing ones only (both have the same Pt in these processes)
+cuts = any Pt > 10 GeV [mus:A:e1:E1]
+
+$integration_method = "vamp2"
+$rng_method = "rng_stream"
+iterations = 10:20000:"gw", 3:20000
+
+$INTEGRATE_ONLY seed = $SEED
+$INTEGRATE_ONLY integrate ( $PROCESS_NAME ) { ?polarized_events = true }
+$INTEGRATE_ONLY show(results)
+
+sample_format = lcio
+$SIMULATE_ONLY n_events = $NEVENTS
+$SIMULATE_ONLY $sample = "$OUTPUT_NAME"
+$SIMULATE_ONLY simulate ( $PROCESS_NAME ) { ?polarized_events = true }

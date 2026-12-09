@@ -218,6 +218,8 @@ Each circe2 photon spectrum is normalized to one, so Whizard's cross-section of 
 
 Note for Whizard versions < 3.0.3: the ILC MC productions multiplied the cross-section of EPA (`W`) processes by 2 per EPA side (`weight = 2` or `weight = 4` in their sindarins) to work around a bug. With current key4hep versions (Whizard >= 3.0.3), make sure *not* to include these, otherwise cross-sections are 2 or 4 times too high.
 
+`hep_workflows/configs/test_e250_photons.py` is an example: one template for all beam configurations (`resources/whizard_template_photons/whizard.photons250.sin`), the ILC 250 GeV SetA beam spectrum, whose circe2 files its `setup()` downloads from the Whizard website, and seven beam configurations (`eW.pW`, `eB.pB`, `eW.pB`, `eL.pW`, `eL.pB`, `eW.pR`, `eB.pR`) with tiny processes and 10 events each. It has no simulation (`simulation = None`); CI runs it up to `GeneratorIndex` (`test_integration_photons.py`, about 30 s).
+
 Files the template includes must be in a subdirectory of the template directory (e.g. `include("sindarins/cuts.sin")`): `.sin` files at its top level are not copied to the runs.
 
 #### Output names and use without an AnalysisConfiguration
@@ -345,13 +347,14 @@ An example for all of this is `hep_workflows/configs/test_e250_zh_full_k4run.py`
 
 ### Test configurations
 
-`hep_workflows/configs` contains small `AnalysisConfiguration`s (e+e- -> mu+mu- h at 250 GeV, two polarizations, 100 events each) that run the chain from `WhizardEventGeneration` to `RecoFinal` (the analysis stage is not covered). Together, they cover the combinations of simulation and framework per stage:
+`hep_workflows/configs` contains small `AnalysisConfiguration`s (e+e- -> mu+mu- h at 250 GeV, two polarizations, 100 events each). Except `test_e250_photons`, they all run the chain from `WhizardEventGeneration` to `RecoFinal` (the analysis stage is not covered). Together, they cover the combinations of simulation and framework per stage:
 
 | module | simulation | low-level reco | high-level reco | stack |
 |---|---|---|---|---|
 | `test_e250_zh_fast_marlin` | SGV | - | Marlin (`resources/marlin/high_level_reco.xml`) | release or nightly |
 | `test_e250_zh_fast_k4run` | SGV | - | k4run | nightly |
 | `test_e250_zh_full_k4run` | ddsim | k4run | k4run | nightly |
+| `test_e250_photons` | `None` (up to `GeneratorIndex`) | - | - | release or nightly |
 
 Each configuration installs its dependencies beyond CVMFS in `setup()` (see `configs/provisioning.py`) if `$SGV_DIR`/`$ILD_CONFIG_DIR` do not exist, to `$PROVISION_DIR` (default: `$HOME`). Note that SGV is compiled against the key4hep stack in use: it has to be reinstalled if the stack changes. The Python environment (`PYTHON_ENVIRONMENT_PATH`) is tied to the stack as well.
 
@@ -374,7 +377,7 @@ The integration tests (`tests/test_integration.py`) run `law` in a subprocess af
 
 ### Continuous integration
 
-`.github/workflows/ci.yml` builds the `Dockerfile` on every push to `main`, pull request and manual run, pushes the image to `ghcr.io/<owner>/<repo>` (tagged with the branch/PR and commit), and runs the tests in parallel jobs in exactly that image (referenced by digest): the unit tests, and one integration test job per test configuration (`fast-marlin`, `fast-k4run`, `full-k4run`).
+`.github/workflows/ci.yml` builds the `Dockerfile` on every push to `main`, pull request and manual run, pushes the image to `ghcr.io/<owner>/<repo>` (tagged with the branch/PR and commit), and runs the tests in parallel jobs in exactly that image (referenced by digest): the unit tests, and one integration test job per test configuration (`fast-marlin`, `fast-k4run`, `full-k4run`, `photons`).
 
 The image contains the repository, the `law` index (`law index`; `law run` does not find any task without it), the Python environment and SGV, which are tied to the key4hep stack. It also needs `libtirpc-devel`, which Whizard links its process libraries against. ILDConfig (large, independent of the stack) is not part of it: the configurations that need it clone it when the tests run. It is built with the latest key4hep nightly (`K4H_NIGHTLY=latest` is resolved to the weekday of the LCG `devkey-head` view and pinned in `hep_workflows/.env`, so that the tests use the stack the image was built with). CVMFS is mounted by `/mount.sh` (a step of the jobs, and a privileged `RUN` for the build, which needs `docker buildx build --allow security.insecure`). The build cache is deliberately not used: it cannot know about changes of the nightly. Pull requests from forks cannot push to the registry and are not tested.
 
