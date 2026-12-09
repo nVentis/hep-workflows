@@ -63,23 +63,23 @@ Maybe the most useful feature of this repository is that the whole flow from eve
 An `AnalysisConfiguration` can supply options for event generation or, alternatively, a list of generated event files, parameters for simulation and reconstruction in Marlin. Each configuration has a unique `tag` property, which allows to run tasks one after another using a syntax `law run <TASK_NAME> --tag=<TAG>`. The correct order of tasks is:
 
 1. WhizardEventGeneration (requires WhizardSteeringFileConstructor and WhizardIntegration)
-2. FastSimSGV
-3. RawIndex
-4. RecoRuntime
-5. CreateRecoChunks
-6. RecoFinal
-7. AnalysisIndex
-8. AnalysisRuntime
-9. CreateAnalysisChunks
-10. AnalysisFinal
+2. GeneratorIndex
+3. FastSimSGV
+4. RawIndex
+5. RecoRuntime
+6. CreateRecoChunks
+7. RecoFinal
+8. AnalysisIndex
+9. AnalysisRuntime
+10. CreateAnalysisChunks
+11. AnalysisFinal
 
 `RecoFinal` is supposed to run high-level reconstruction (e.g. isolated lepton ID, jet clustering, flavor tagging) while `AnalysisFinal` may run analysis-specific code (e.g. kinematic fits). Both may run either in Gaudi with EDM4hep or Marlin with LCIO data.   
 
 You can also specify to start with the final task `AnalysisFinal`, `law` will figure out the rest for you and start with the first non-finished task/workflow.
 
-For configurations with `simulation = EVENT_SIM_ENUM.FULL_DDSIM` (see [Full simulation](#full-simulation-ddsim-and-k4run-based-reconstruction-and-analysis)), steps 2-10 above are replaced by:
+For configurations with `simulation = EVENT_SIM_ENUM.FULL_DDSIM` (see [Full simulation](#full-simulation-ddsim-and-k4run-based-reconstruction-and-analysis)), step 3 (FastSimSGV) is replaced by:
 
-2. GeneratorIndex
 3. DDSimRuntime
 4. CreateDDSimChunks
 5. DDSimFinal
@@ -88,7 +88,7 @@ For configurations with `simulation = EVENT_SIM_ENUM.FULL_DDSIM` (see [Full simu
 8. CreateLowLevelRecoChunks
 9. LowLevelRecoFinal
 
-and the following steps are appended (the same tasks as for fast simulation; with `high_level_reco`/`analysis = RECO_ANA_RUNMODES.K4RUN` they run Gaudi steering files via k4run instead of Marlin):
+followed by the same tasks as for fast simulation (with `high_level_reco`/`analysis = RECO_ANA_RUNMODES.K4RUN` they run Gaudi steering files via k4run instead of Marlin):
 
 10. RawIndex
 11. RecoRuntime
@@ -98,6 +98,8 @@ and the following steps are appended (the same tasks as for fast simulation; wit
 15. AnalysisRuntime
 16. CreateAnalysisChunks
 17. AnalysisFinal
+
+Configurations that only generate events set `simulation = None`: they run up to and including `GeneratorIndex` and need no `sgv_inputs` (giving it is an error).
 
 Examples are in `hep_workflows/configs`.
 

@@ -80,18 +80,40 @@ def test_setup_is_a_method(config):
 
 @parametrize_configs
 def test_stages(config):
-    assert config.simulation in tuple(EVENT_SIM_ENUM)
+    assert config.simulation is None or config.simulation in tuple(EVENT_SIM_ENUM)
     assert config.high_level_reco in tuple(RECO_ANA_RUNMODES)
     assert config.analysis in tuple(RECO_ANA_RUNMODES)
-    assert config.low_level_reco == (None if config.simulation == EVENT_SIM_ENUM.FAST_SGV else RECO_ANA_RUNMODES.K4RUN)
+    assert config.low_level_reco == (RECO_ANA_RUNMODES.K4RUN if config.simulation == EVENT_SIM_ENUM.FULL_DDSIM else None)
 
 @parametrize_configs
 def test_simulation_input(config):
-    if config.simulation == EVENT_SIM_ENUM.FAST_SGV:
+    if config.simulation is None:
+        # event generation only
+        assert config.sgv_inputs is None, 'sgv_inputs requires a simulation'
+        assert config.generator_files is not None, 'a configuration without simulation must generate events'
+    elif config.simulation == EVENT_SIM_ENUM.FAST_SGV:
         assert isinstance(config.sgv_inputs, Callable), 'fast simulation requires sgv_inputs'
         assert config.high_level_reco_input_files is not None
     else:
         assert config.generator_files is not None, 'full simulation requires generator_files'
+
+def test_no_simulation():
+    """simulation = None: event generation only; there is nothing to reconstruct and SGV is not run"""
+    class GenerationOnly(AnalysisConfiguration):
+        tag = 'test-generation-only'
+        sqrt_s = 250.
+        simulation = None
+        low_level_reco = RECO_ANA_RUNMODES.K4RUN
+
+    config = GenerationOnly()
+    assert config.simulation is None and config.low_level_reco is None
+
+    class GenerationOnlyWithSGV(GenerationOnly):
+        def sgv_inputs(self, task):
+            return [], []
+
+    with pytest.raises(ValueError, match='simulation is None'):
+        GenerationOnlyWithSGV()
 
 @parametrize_configs
 @pytest.mark.parametrize('stage, cls', [('high_level_reco', 'RecoAbstract'), ('analysis', 'AnalysisAbstract')])

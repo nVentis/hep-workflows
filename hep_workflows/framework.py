@@ -43,6 +43,9 @@ class EVENT_SIM_ENUM(str, Enum):
                             -> RawIndex
                             -> RecoRuntime -> ...
 
+    None (AnalysisConfiguration.simulation = None): no simulation, e.g. for configurations that
+          only generate events (up to and including GeneratorIndex); sgv_inputs is then not used
+
     Args:
         str (_type_): _description_
         Enum (_type_): _description_
@@ -302,8 +305,9 @@ class AnalysisConfiguration:
     sqrt_s:float
 
     # which simulation to use; only accepts items within EVENT_SIM_ENUM
-    # defaults to SGV fast simulation
-    simulation:ValidSimValue = 'fast_sgv'
+    # defaults to SGV fast simulation. None: no simulation, for configurations that only generate
+    # events (up to and including GeneratorIndex); sgv_inputs must then not be given
+    simulation:Optional[ValidSimValue] = 'fast_sgv'
 
     # which framework to use for the individual stages after the simulation; only accept items
     # within RECO_ANA_RUNMODES:
@@ -518,12 +522,17 @@ class AnalysisConfiguration:
 
     def validate_stages(self):
         """Normalizes simulation, low_level_reco, high_level_reco and analysis to enum members and checks that they are compatible"""
-        self.simulation = EVENT_SIM_ENUM(self.simulation)
-        
-        if self.simulation == EVENT_SIM_ENUM.FAST_SGV:
-            # SGV directly produces reconstructed particles
+        self.simulation = None if self.simulation is None else EVENT_SIM_ENUM(self.simulation)
+
+        if self.simulation is None and self.sgv_inputs is not None:
+            raise ValueError(f'sgv_inputs is given, but simulation is None in configuration <{self.tag}>; '
+                             f"set simulation = 'fast_sgv' or remove sgv_inputs")
+
+        if self.simulation != EVENT_SIM_ENUM.FULL_DDSIM:
+            # SGV directly produces reconstructed particles; without simulation, there is nothing to reconstruct
             if self.low_level_reco not in (None, RECO_ANA_RUNMODES.K4RUN):
-                warnings.warn(f'low_level_reco is ignored (set to None) for simulation = fast_sgv in configuration <{self.tag}>')
+                warnings.warn(f'low_level_reco is ignored (set to None) for simulation = '
+                              f'{None if self.simulation is None else self.simulation.value} in configuration <{self.tag}>')
 
             self.low_level_reco = None
         
