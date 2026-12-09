@@ -43,7 +43,9 @@ N_SIGMA = 5
 
 @pytest.fixture(scope='module')
 def completed_run(software_environment:SoftwareEnvironment):
-    result = software_environment.law('GeneratorIndex', TAG, MODULE, '--workers=4', timeout=3600)
+    # a single worker: with more, luigi runs the tasks in child processes. On Python >= 3.14 this uses forkserver, which
+    # does not import MODULE, so the configuration is not registered there
+    result = software_environment.law('GeneratorIndex', TAG, MODULE, timeout=3600)
 
     return software_environment, result
 
