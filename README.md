@@ -176,6 +176,48 @@ Both steering files get the `imported_grid_settings` of `WhizardSteeringFileCons
 
 Other settings can be given through `task_kwargs`, e.g. for a production made with an OpenMP build: `{ 'WhizardSteeringFileConstructor': { 'imported_grid_settings': '?check_grid_file = false\n' } }`.
 
+#### Beam configurations: photon-photon and electron-photon processes
+
+The keys of `iters_per_polarization` (`POLARIZATION_KEY`) name the beam configuration, one letter per side, as in the ILC productions (see `hep_workflows/utils/beams.py`):
+
+| Letter | Meaning | Beam | Structure function | Polarization |
+|---|---|---|---|---|
+| `L`, `R` | polarized e-/e+ | `e1`/`E1` | `isr` | -1 / +1 |
+| `U` | unpolarized e-/e+ | `e1`/`E1` | `isr` | none |
+| `W` | virtual photon (EPA) | `e1`/`E1` | `epa` | none |
+| `B` | real beamstrahlung photon | `A` | `none` | none |
+
+Without `iters_per_polarization`, the default runs are `eL.pL`, `eL.pR`, `eR.pL`, `eR.pR` (see `DEFAULT_POLARIZATION_KEYS`). Photon-photon processes (`A, A => ...`) use `eW.pW`, `eW.pB`, `eB.pW`, `eB.pB`; electron-photon (`e1, A => ...`) uses `eL.pW`, `eL.pB`, `eR.pW`, `eR.pB`; positron-photon (`A, E1 => ...`) uses `eW.pL`, `eB.pL`, `eW.pR`, `eB.pR`. Each key has its own integration. A process whose initial state does not fit the key is rejected.
+
+One template serves all beam configurations through these placeholders:
+
+```
+beams = $BEAMS => circe2 => $BEAM_SF
+$circe2_file = "$CIRCE2_FILE"
+beams_pol_density = @($BEAMPOL1),@($BEAMPOL2)
+?isr_handler = $ISR_HANDLER
+?epa_handler = $EPA_HANDLER
+logical ?bmrem_both = $BMREM_BOTH            ! sides with an EPA beam remnant, e.g. to exclude it from cuts
+logical ?bmrem_electron = $BMREM_ELECTRON
+logical ?bmrem_positron = $BMREM_POSITRON
+```
+
+`$INITIAL_STATE` is the colliding pair (e.g. `e1, A`). `$CIRCE2_FILE` comes from `AnalysisConfiguration.beam_spectrum`, the spectrum of all runs of the configuration (another spectrum needs another configuration). It holds one circe2 file per colliding pair, relative to the template directory, plus the luminosities of those pairs:
+
+```python
+beam_spectrum = {
+    'circe2_files': { 'ee': '250_SetA_ee024.circe', 'eg': '250_SetA_eg024.circe',
+                      'ge': '250_SetA_ge024.circe', 'gg': '250_SetA_gg024.circe' },
+    'luminosities': { 'ee': 1.720e34, 'eg': 0.9043e34, 'ge': 0.9081e34, 'gg': 0.7460e34 },  # per bunch crossing
+}
+```
+
+Each circe2 photon spectrum is normalized to one, so Whizard's cross-section of runs with real photons (`B`) is per luminosity of their pair. The factor converting it to the e+e- luminosity, `L_pair / L_ee`, is the `lumi_ratio` of the integration in the manifest. It is 1 for all other runs, and it is not yet applied to the cross-section that Whizard writes into the LCIO files. Virtual photons need no factor, since the EPA flux is part of the structure function.
+
+Note for Whizard versions < 3.0.3: the ILC MC productions multiplied the cross-section of EPA (`W`) processes by 2 per EPA side (`weight = 2` or `weight = 4` in their sindarins) to work around a bug. With current key4hep versions (Whizard >= 3.0.3), make sure *not* to include these, otherwise cross-sections are 2 or 4 times too high.
+
+Files the template includes must be in a subdirectory of the template directory (e.g. `include("sindarins/cuts.sin")`): `.sin` files at its top level are not copied to the runs.
+
 #### Output names and use without an AnalysisConfiguration
 
 `outputBasename()` defaults to `E{COM_ENERGY}_TDR.P{PROCESS_NAME}.Gwhizard-{WHIZARD_VERSION}.{POLARIZATION_KEY}.{OUTPUT_INDEX}`. The `output_name` of a `WhizardOption` sets another format string. It may use the same fields, `WHIZARD_VERSION_TAG` (the version with underscores, as in the ILC productions: `Gwhizard-3_1_5`) and all keys of its `kwargs`, e.g. `E{COM_ENERGY}-{BEAM_LABEL}.P{PROCESS_NAME}...` with `kwargs = {'BEAM_LABEL': 'SetA'}`. The names of all runs of a configuration must differ and should keep `.Gwhizard-{WHIZARD_VERSION}.`, by which `WhizardTaskReport` finds the working directories.

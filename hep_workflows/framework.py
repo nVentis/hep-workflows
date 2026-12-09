@@ -8,6 +8,7 @@ import warnings
 from unittest import mock
 
 from .utils.types import SGVOptions, WhizardOption
+from .utils.beams import BeamSpectrum
 from .utils.tasks import BaseTask
 # independent of the batch system; exported here for `from .framework import BaseWorkflowTask`
 from .utils.tasks.BaseWorkflowTask import BaseWorkflowTask
@@ -329,6 +330,12 @@ class AnalysisConfiguration:
     # Required with whizard_options: the Whizard tasks fail if it is None. The templates in hep_workflows/resources/whizard_template
     # are examples only
     whizard_template_dir:str|None = None
+
+    # circe2 beam spectrum and luminosities of the collider setup, per colliding pair (ee, eg, ge, gg), for the beam
+    # configurations with photons (e.g. eL.pB, eW.pW in iters_per_polarization; see hep_workflows.utils.beams).
+    # The files are relative to the event generator template dir (e.g. whizard_template_dir for Whizard).
+    # Only needed by templates using $CIRCE2_FILE and for real photons (B)
+    beam_spectrum:BeamSpectrum|None = None
     
     task_dependencies:dict[str, list[Callable[['AnalysisConfiguration', 'Task'], dict[str, 'Task']]]] = {
         'FastSimSGV': [

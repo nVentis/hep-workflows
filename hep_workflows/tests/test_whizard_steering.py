@@ -188,7 +188,7 @@ def test_integration_seed_and_kwargs():
 
     with pytest.raises(ValueError, match='sets SEED, .*integration_seed'):
         whizard_runs(250., [{ **base, 'kwargs': { 'SEED': 1 } }], '3.1.4')
-    for key in ('PROCESS_NAME', 'POLARIZATION_KEY', 'NEVENTS', 'OUTPUT_NAME', 'WHIZARD_VERSION_TAG'):
+    for key in ('PROCESS_NAME', 'POLARIZATION_KEY', 'NEVENTS', 'BEAMS', 'CIRCE2_FILE', 'OUTPUT_NAME', 'WHIZARD_VERSION_TAG'):
         with pytest.raises(ValueError, match=f'kwargs may only add properties, but sets {key},'):
             whizard_runs(250., [{ **base, 'kwargs': { key: 'x' } }], '3.1.4')
 

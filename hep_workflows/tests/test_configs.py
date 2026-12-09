@@ -15,11 +15,11 @@ import pytest
 
 from hep_workflows.framework import AnalysisConfiguration, EVENT_SIM_ENUM, RECO_ANA_RUNMODES, configurations
 from hep_workflows.tasks_generator import whizard_output_basename
+from hep_workflows.utils.beams import POLARIZATION_KEY_PATTERN, beam_properties
 
 PACKAGE_DIR = Path(__file__).resolve().parents[1]
 LAW_CFG = PACKAGE_DIR.parent / 'law.cfg'
 CONFIG_MODULES = sorted(f'hep_workflows.configs.{p.stem}' for p in (PACKAGE_DIR / 'configs').glob('test_*.py'))
-POLARIZATION_KEYS = {'eL.pL', 'eL.pR', 'eR.pL', 'eR.pR'}
 
 # importing registers the configurations (setup() is only called on first use, i.e. never here)
 for name in CONFIG_MODULES:
@@ -131,7 +131,8 @@ def test_whizard_options(config):
         sindarin_file = template_dir / option['sindarin_file']
 
         assert sindarin_file.is_file(), f'{sindarin_file} does not exist'
-        assert set(option['iters_per_polarization'] or {}) <= POLARIZATION_KEYS
+        keys = list(option.get('iters_per_polarization') or {})
+        assert all(POLARIZATION_KEY_PATTERN.match(key) for key in keys), f'invalid beam keys in {keys}'
 
         sindarin = sindarin_file.read_text()
 
@@ -142,7 +143,13 @@ def test_whizard_options(config):
         assert n_defined == 1, f'process <{name}> is defined {n_defined} times (in {sindarin_file.name} and process_definition)'
 
         circe = re.search(r'circe2_file\s*=\s*"([^"]+)"', sindarin)
-        assert circe is None or (template_dir / circe.group(1)).is_file()
+        if circe is not None and circe.group(1) == '$CIRCE2_FILE':
+            # the beam spectrum of the configuration has a circe2 file for each beam configuration with real photons
+            # (beam_properties raises otherwise); the files may be provisioned by setup(), which is not called here
+            for key in keys:
+                beam_properties(key, config.beam_spectrum)
+        else:
+            assert circe is None or (template_dir / circe.group(1)).is_file()
 
         # COM_ENERGY is hardcoded in the sindarin file
         sqrts = re.search(r'^\s*sqrts\s*=\s*(\d+)\s*GeV', sindarin, re.MULTILINE)

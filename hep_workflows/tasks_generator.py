@@ -2,6 +2,7 @@ from collections.abc import Callable, Iterable
 from typing import Literal, cast
 from .utils import ShellTask, BaseTask
 from .utils.types import WhizardOption
+from .utils.beams import BeamSpectrum, beam_properties, check_initial_state
 from .framework import BaseWorkflowTask, HTCondorWorkflow, configurations, task_setting
 import functools, glob, hashlib, json, os, re, shlex, shutil
 import os.path as osp
@@ -13,9 +14,10 @@ DEFAULT_OUTPUT_NAME = 'E{COM_ENERGY}_TDR.P{PROCESS_NAME}.Gwhizard-{WHIZARD_VERSI
 DEFAULT_INTEGRATION_SEED = 814_995
 
 # properties set by whizard_runs besides those of each run, which kwargs of a WhizardOption may not set either:
-# OUTPUT_NAME and IMPORT_GRIDS (output_name and import_grids of the option) and WHIZARD_VERSION_TAG (see
-# format_run_properties)
+# CIRCE2_FILE (only set with a circe2 file for the colliding pair), OUTPUT_NAME and IMPORT_GRIDS (output_name and
+# import_grids of the option) and WHIZARD_VERSION_TAG (see format_run_properties)
 RESERVED_PROPERTIES = (
+    'CIRCE2_FILE',
     'OUTPUT_NAME',
     'IMPORT_GRIDS',
     'WHIZARD_VERSION_TAG'
@@ -23,6 +25,15 @@ RESERVED_PROPERTIES = (
 
 # events per run of a WhizardOption without nevents
 DEFAULT_NEVENTS = 100_000
+
+# beam keys (see utils.beams) of the runs of a WhizardOption without iters_per_polarization, in this order; this
+# defines the default beam settings for which events are generated, see whizard_runs
+DEFAULT_POLARIZATION_KEYS = (
+    'eL.pL',
+    'eL.pR',
+    'eR.pL',
+    'eR.pR'
+)
 
 # Whizard only uses seeds modulo 2^15 and increments the seed for each random number generator it creates (beam
 # spectrum, integrator, simulation). The seeds of the event generation are therefore spaced by GENERATION_SEED_STRIDE
@@ -124,9 +135,15 @@ def with_imported_grid_settings(sindarin:str, import_dir:str|None, settings:str)
 
     return '\n'.join([f'! integration imported from {import_dir}', *settings.splitlines(), sindarin])
 
-def whizard_runs(sqrt_s:float, whizard_options:list[WhizardOption], whizard_version:str)->list[dict]:
-    """The properties of all Whizard runs (one per process, polarization and iteration) of the given
-    WhizardOptions. In the sindarin template, each $<PROP> is replaced by the value of the property."""
+def whizard_runs(sqrt_s:float, whizard_options:list[WhizardOption], whizard_version:str,
+                 beam_spectrum:BeamSpectrum|None=None)->list[dict]:
+    """The properties of all Whizard runs (one per process, beam configuration and iteration) of the given
+    WhizardOptions. In the sindarin template, each $<PROP> is replaced by the value of the property.
+
+    The beam configurations are the POLARIZATION_KEYs of iters_per_polarization (default: the four polarized e+e- ones,
+    one iteration each), e.g. eL.pB for an electron colliding with a beamstrahlung photon; see utils.beams for the
+    beam properties (BEAMS, BEAM_SF, CIRCE2_FILE, ...) and beam_spectrum, the beam spectrum of all runs (that of the
+    AnalysisConfiguration, see WhizardSteeringFileConstructor.whizard_option_branches)."""
     runs = []
 
     for whizard_option in whizard_options:
@@ -142,21 +159,27 @@ def whizard_runs(sqrt_s:float, whizard_options:list[WhizardOption], whizard_vers
 
         first_index = whizard_option.get('first_output_index', 0)
 
-        for beamPol1, beamPol2, pol_key in [
-            ('-1', '-1', 'eL.pL'),
-            ('-1',  '1', 'eL.pR'),
-            ( '1', '-1', 'eR.pL'),
-            ( '1',  '1', 'eR.pR')
-        ]:
-            niters = 1 if iters_per_polarization is None else (0 if not pol_key in iters_per_polarization else iters_per_polarization[pol_key])
+        # the default keys first, in their order, then the other keys of the option
+        pol_keys = list(DEFAULT_POLARIZATION_KEYS)
+        if iters_per_polarization is not None:
+            pol_keys += [key for key in iters_per_polarization if key not in pol_keys]
+
+        for pol_key in pol_keys:
+            niters = 1 if iters_per_polarization is None else iters_per_polarization.get(pol_key, 0)
+            if not niters:
+                continue
+
+            try:
+                beam = beam_properties(pol_key, beam_spectrum)
+            except ValueError as e:
+                raise ValueError(f'WhizardOption <{whizard_option["process_name"]}>: {e}') from None
 
             for output_index in range(first_index, first_index + niters):
                 properties = {
                     'COM_ENERGY': sqrt_s,
                     'WHIZARD_VERSION': whizard_version,
                     'POLARIZATION_KEY': pol_key,
-                    'BEAMPOL1': beamPol1,
-                    'BEAMPOL2': beamPol2,
+                    **beam,
                     'PROCESS_NAME': whizard_option['process_name'],
                     'PROCESS_DEFINITION': whizard_option.get('process_definition', ''),
                     'SINDARIN_FILE': whizard_option['sindarin_file'],
@@ -362,7 +385,8 @@ def write_steering_files(runs:Iterable[dict], template_dir:str, out_dir:str, imp
         {
             "integrations": { <key>: { "sindarin": "integration/<key>.sin", "process_name", "polarization_key", "whizard_version",
                                        "import_grids" (directory of the imported integration, or None),
-                                       "fingerprint" (see integration_fingerprint), "seed_offset" (see generation_seed) } },
+                                       "fingerprint" (see integration_fingerprint), "seed_offset" (see generation_seed),
+                                       "lumi_ratio" (factor of the cross-section, see utils.beams) } },
             "generations": { <basename>: { "sindarin": "generation/<basename>.sin", "integration": <key>, "nevents", "seed" } }
         }
 
@@ -397,6 +421,7 @@ def write_steering_files(runs:Iterable[dict], template_dir:str, out_dir:str, imp
 
         import_dir = imported_grids_dir(properties)
         integration = post_hook(with_imported_grid_settings(render_integration(template, properties), import_dir, imported_grid_settings))
+        check_initial_state(integration, str(properties['PROCESS_NAME']), str(properties['POLARIZATION_KEY']))
         key = integration_key(properties)
         fingerprint = integration_fingerprint(integration, files_digest, str(properties['WHIZARD_VERSION']), import_dir)
 
@@ -411,7 +436,10 @@ def write_steering_files(runs:Iterable[dict], template_dir:str, out_dir:str, imp
                 'whizard_version': properties['WHIZARD_VERSION'],
                 'import_grids': import_dir,
                 'fingerprint': fingerprint,
-                'seed_offset': int(seed_offsets.get(key, seed_offset(key))) % N_GENERATION_SEEDS
+                'seed_offset': int(seed_offsets.get(key, seed_offset(key))) % N_GENERATION_SEEDS,
+                # factor converting Whizard's cross-section to the e+e- luminosity (real photons, see utils.beams);
+                # missing in manifests written before, where it is 1
+                'lumi_ratio': float(properties.get('LUMI_RATIO', 1.))
             }
             first_runs[key] = basename
         elif manifest['integrations'][key]['fingerprint'] != fingerprint:
@@ -550,12 +578,13 @@ class WhizardSteeringFileConstructor(WhizardEnvironment, BaseTask):
 
     def whizard_option_branches(self) -> dict[int, dict]:
         """The properties of all Whizard runs (see whizard_runs), by default of the whizard_options and sqrt_s of the
-        AnalysisConfiguration of the tag. Override it to define the runs without an AnalysisConfiguration; the
+        AnalysisConfiguration of the tag, with its beam_spectrum. Override it to define the runs without an AnalysisConfiguration; the
         Whizard tasks then use the subclass through WhizardBaseTask.steering_files_task (see configs/test_e550_bbbb.py)"""
         config = configurations.get(str(self.tag))
         assert(config.whizard_options is not None and len(config.whizard_options))
 
-        return dict(enumerate(whizard_runs(config.sqrt_s, config.whizard_options, self.whizard_version())))
+        return dict(enumerate(whizard_runs(config.sqrt_s, config.whizard_options, self.whizard_version(),
+                                           getattr(config, 'beam_spectrum', None))))
 
     def outputBasename(self, properties: dict) -> str:
         return whizard_output_basename(properties)

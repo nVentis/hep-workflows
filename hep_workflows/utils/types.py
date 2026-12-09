@@ -15,7 +15,9 @@ class WhizardOption(TypedDict):
     sindarin_file: str
     """Template in AnalysisConfiguration.whizard_template_dir"""
     iters_per_polarization: NotRequired[dict[str, int]]
-    """Number of runs per polarization (POLARIZATION_KEY); default: one run for each of eL.pL, eL.pR, eR.pL, eR.pR"""
+    """Number of runs per beam configuration (POLARIZATION_KEY); default: one run for each of eL.pL, eL.pR, eR.pL, eR.pR.
+    Besides L/R (polarized e-/e+), a side can be U (unpolarized), W (virtual photon, EPA) or B (real beamstrahlung
+    photon), e.g. { 'eW.pW': 1, 'eW.pB': 1, 'eB.pW': 1, 'eB.pB': 1 } for photon-photon processes; see utils.beams"""
     nevents: NotRequired[int]
     """Number of events per run (default tasks_generator.DEFAULT_NEVENTS, 100000)"""
     process_definition: NotRequired[str]
@@ -28,7 +30,7 @@ class WhizardOption(TypedDict):
     """Additional properties of the runs, e.g. { 'SAMPLE_NAME': 'ttbar' }: each is interpreted as a placeholder of the
     template ($SAMPLE_NAME), a field of output_name and import_grids ({SAMPLE_NAME}) and will be replaced accordingly if
     given; values are converted to strings. Properties set by the Whizard tasks (e.g. PROCESS_NAME, POLARIZATION_KEY,
-    NEVENTS, SEED) cannot be overwritten; see tasks_generator.RESERVED_PROPERTIES."""
+    NEVENTS, SEED, the beam properties) cannot be overwritten; see tasks_generator.RESERVED_PROPERTIES."""
     first_output_index: NotRequired[int]
     """OUTPUT_INDEX of the first iteration (default 0). The seed of the event generation follows from the integration
     (process, polarization and Whizard version) and OUTPUT_INDEX: to add events to an existing sample from another tag,
