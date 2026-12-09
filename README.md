@@ -218,7 +218,7 @@ Each circe2 photon spectrum is normalized to one, so Whizard's cross-section of 
 
 Note for Whizard versions < 3.0.3: the ILC MC productions multiplied the cross-section of EPA (`W`) processes by 2 per EPA side (`weight = 2` or `weight = 4` in their sindarins) to work around a bug. With current key4hep versions (Whizard >= 3.0.3), make sure *not* to include these, otherwise cross-sections are 2 or 4 times too high.
 
-`hep_workflows/configs/test_e250_photons.py` is an example: one template for all beam configurations (`resources/whizard_template_photons/whizard.photons250.sin`), the ILC 250 GeV SetA beam spectrum, whose circe2 files its `setup()` downloads from the Whizard website, and seven beam configurations (`eW.pW`, `eB.pB`, `eW.pB`, `eL.pW`, `eL.pB`, `eW.pR`, `eB.pR`) with tiny processes and 10 events each. It has no simulation (`simulation = None`); CI runs it up to `GeneratorIndex` (`test_integration_photons.py`, about a minute).
+`hep_workflows/configs/test_e250_photons.py` is an example: one template for all beam configurations (`resources/whizard_template_photons/whizard.photons250.sin`), a synthetic beam spectrum, whose small circe2 files its `setup()` builds with Whizard's `circe2_tool` (no download, nothing in the repository), and seven beam configurations (`eW.pW`, `eB.pB`, `eW.pB`, `eL.pW`, `eL.pB`, `eW.pR`, `eB.pR`) with tiny processes and 10 events each. It has no simulation (`simulation = None`); CI runs it up to `GeneratorIndex` (`test_integration_photons.py`, about a minute).
 
 Files the template includes must be in a subdirectory of the template directory (e.g. `include("sindarins/cuts.sin")`): `.sin` files at its top level are not copied to the runs.
 

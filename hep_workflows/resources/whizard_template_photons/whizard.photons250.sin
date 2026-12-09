@@ -1,8 +1,8 @@
 ! Example template for the beam configurations with photons (see hep_workflows.utils.beams), e.g. eL.pB or eW.pW: one
 ! template for all of them, the beam setup is given by the placeholders of beam_properties. Used by
 ! hep_workflows/configs/test_e250_photons.py with tiny 2 -> 2 processes (process_definition) and few calls; not meant
-! for physics. The circe2 files of the ILC 250 GeV SetA beam spectrum are downloaded to this directory by setup() of
-! that configuration.
+! for physics. setup() of that configuration builds the circe2 files of its synthetic beam spectrum in this
+! directory.
 !
 ! Lines starting with $INTEGRATE_ONLY are only part of the integration, those with $SIMULATE_ONLY only of the event
 ! generation (see WhizardSteeringFileConstructor).
