@@ -19,7 +19,6 @@ EXAMPLE_WHIZARD_TEMPLATE_DIR = '$ANALYSIS_PATH/resources/whizard_template'
 def E250_ZH_WHIZARD_OPTIONS(nevents:int=100)->list[WhizardOption]:
     return [{
         'process_name': 'e2e2h',
-        'process_definition': '',
         'sindarin_file': 'whizard.base250.sin',
         'iters_per_polarization': {
             'eL.pR': 1,

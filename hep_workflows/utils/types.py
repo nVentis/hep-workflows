@@ -1,15 +1,34 @@
-from typing import TypedDict, Optional, NotRequired
+from typing import TypedDict, NotRequired
 
 SGVOptions = dict[str, str|int|float]
 
 class WhizardOption(TypedDict):
+    """Description of options for WhizardEventGeneration and other Whizard classes. Each entry of this type
+    registered in an AnalysisConfiguration is interpreted to generate events of one process using a given
+    sindarin_file (see AnalysisConfiguration). The number of samples to be produced is given by
+    iters_per_polarization and the number of events per sample by nevents. The sindarin file must have a
+    specific structure to be supported by hep_workflows. See 
+    """
+
     process_name: str
-    process_definition: str
+    """The process to generate. Must be defined either already in the sindarin file or in process_definition"""
     sindarin_file: str
     """Template in AnalysisConfiguration.whizard_template_dir"""
-    iters_per_polarization:dict[str, int]|None
-    nevents: Optional[int]
+    iters_per_polarization: NotRequired[dict[str, int]]
+    """Number of runs per polarization (POLARIZATION_KEY); default: one run for each of eL.pL, eL.pR, eR.pL, eR.pR"""
+    nevents: NotRequired[int]
+    """Number of events per run (default tasks_generator.DEFAULT_NEVENTS, 100000)"""
+    process_definition: NotRequired[str]
+    """Sindarin inserted at $PROCESS_DEFINITION of the template, e.g. the definition of process_name if the template
+    does not have it (default empty)"""
+    integration_seed: NotRequired[int]
+    """Seed of the integration ($SEED of the integration file, default tasks_generator.DEFAULT_INTEGRATION_SEED). The
+    seeds of the event generation are derived from the integration and OUTPUT_INDEX, see generation_seed."""
     kwargs: NotRequired[dict[str, str|int|float]]
+    """Additional properties of the runs, e.g. { 'SAMPLE_NAME': 'ttbar' }: each is interpreted as a placeholder of the
+    template ($SAMPLE_NAME), a field of output_name and import_grids ({SAMPLE_NAME}) and will be replaced accordingly if
+    given; values are converted to strings. Properties set by the Whizard tasks (e.g. PROCESS_NAME, POLARIZATION_KEY,
+    NEVENTS, SEED) cannot be overwritten; see tasks_generator.RESERVED_PROPERTIES."""
     first_output_index: NotRequired[int]
     """OUTPUT_INDEX of the first iteration (default 0). The seed of the event generation follows from the integration
     (process, polarization and Whizard version) and OUTPUT_INDEX: to add events to an existing sample from another tag,

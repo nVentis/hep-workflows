@@ -9,8 +9,20 @@ import subprocess, law
 
 DEFAULT_OUTPUT_NAME = 'E{COM_ENERGY}_TDR.P{PROCESS_NAME}.Gwhizard-{WHIZARD_VERSION}.{POLARIZATION_KEY}.{OUTPUT_INDEX}'
 
-# seed of the integration, unless given by the kwargs of the WhizardOption
-DEFAULT_INTEGRATION_SEED = 814995
+# seed of the integration, unless given by integration_seed of the WhizardOption
+DEFAULT_INTEGRATION_SEED = 814_995
+
+# properties set by whizard_runs besides those of each run, which kwargs of a WhizardOption may not set either:
+# OUTPUT_NAME and IMPORT_GRIDS (output_name and import_grids of the option) and WHIZARD_VERSION_TAG (see
+# format_run_properties)
+RESERVED_PROPERTIES = (
+    'OUTPUT_NAME',
+    'IMPORT_GRIDS',
+    'WHIZARD_VERSION_TAG'
+)
+
+# events per run of a WhizardOption without nevents
+DEFAULT_NEVENTS = 100_000
 
 # Whizard only uses seeds modulo 2^15 and increments the seed for each random number generator it creates (beam
 # spectrum, integrator, simulation). The seeds of the event generation are therefore spaced by GENERATION_SEED_STRIDE
@@ -121,8 +133,12 @@ def whizard_runs(sqrt_s:float, whizard_options:list[WhizardOption], whizard_vers
         if 'template_dir' in whizard_option:
             raise ValueError(f'WhizardOption <{whizard_option["process_name"]}>: template_dir was replaced by '
                              'AnalysisConfiguration.whizard_template_dir, one template directory for all runs')
+        if 'nevents' in whizard_option and whizard_option['nevents'] is None:
+            raise ValueError(f'WhizardOption <{whizard_option["process_name"]}>: nevents is None; give the number of '
+                             f'events per run, or leave nevents out for the default of {DEFAULT_NEVENTS}')
 
-        iters_per_polarization = whizard_option['iters_per_polarization'] if 'iters_per_polarization' in whizard_option else None
+        # None is still accepted for a missing iters_per_polarization
+        iters_per_polarization = whizard_option.get('iters_per_polarization')
 
         first_index = whizard_option.get('first_output_index', 0)
 
@@ -145,13 +161,20 @@ def whizard_runs(sqrt_s:float, whizard_options:list[WhizardOption], whizard_vers
                     'PROCESS_DEFINITION': whizard_option.get('process_definition', ''),
                     'SINDARIN_FILE': whizard_option['sindarin_file'],
                     'OUTPUT_INDEX': output_index,
-                    'NEVENTS': whizard_option.get('nevents', 100000),
+                    'NEVENTS': whizard_option.get('nevents', DEFAULT_NEVENTS),
                     
                     # seed of the integration
-                    'SEED': DEFAULT_INTEGRATION_SEED
+                    'SEED': whizard_option.get('integration_seed', DEFAULT_INTEGRATION_SEED)
                 }
 
-                for key, value in whizard_option.get('kwargs', {}).items():
+                kwargs = whizard_option.get('kwargs', {})
+                builtin = sorted(key for key in kwargs if key in properties or key in RESERVED_PROPERTIES)
+                if builtin:
+                    hint = '; set the seed of the integration with integration_seed' if 'SEED' in builtin else ''
+                    raise ValueError(f'WhizardOption <{whizard_option["process_name"]}>: kwargs may only add properties, '
+                                     f'but sets {", ".join(builtin)}, set by the Whizard tasks{hint}')
+
+                for key, value in kwargs.items():
                     properties[key] = value if isinstance(value, str) else str(value)
 
                 # not a placeholder of the sindarin file: $OUTPUT_NAME is replaced by the basename

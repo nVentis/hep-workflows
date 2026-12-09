@@ -67,7 +67,6 @@ class TestSteeringFilesE550bbbb(WhizardSteeringFileConstructor):
     def whizard_option_branches(self) -> dict[int, dict]:
         option:WhizardOption = {
             'process_name': 'bbbb_sl0',
-            'process_definition': '',
             'sindarin_file': 'whizard.base550.sin',
             'iters_per_polarization': { pol: 3 for pol in ('eL.pL', 'eL.pR', 'eR.pL', 'eR.pR') },
             'nevents': 1000

@@ -143,7 +143,7 @@ The output of a `WhizardIntegration` branch is `fingerprint.<fingerprint>.json` 
 
 #### Seeds
 
-The seed of the integration is `$SEED`, 814995 unless set in the `kwargs` of a `WhizardOption`. `seed = $SEED` is inserted before `integrate`/`simulate` if the template does not set it; other seeds are rejected in the event generation.
+`$SEED` is a placeholder for the seed in the sindarin file: in the integration file 814995 unless set by `integration_seed` of a `WhizardOption` (not `kwargs`), in the event generation file the generation seed (see below). Unless the template sets `seed = $SEED`, it is inserted before the first `integrate`/`simulate`; a template that sets another seed is rejected.
 
 The seeds of the event generation are derived from the name of the integration and `OUTPUT_INDEX`. They are unique and do not change when the steering files are edited. (Whizard only uses seeds modulo 2^15 and, without a seed, the clock, so random seeds would give identical samples for some iterations.)
 

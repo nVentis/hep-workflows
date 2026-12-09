@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from hep_workflows.configs.common import E250_ZH_WHIZARD_OPTIONS
-from hep_workflows.tasks_generator import (DEFAULT_IMPORTED_GRID_SETTINGS, DEFAULT_INTEGRATION_SEED, GENERATION_SEED_STRIDE, MAX_GENERATIONS_PER_INTEGRATION, N_GENERATION_SEEDS,
+from hep_workflows.tasks_generator import (DEFAULT_IMPORTED_GRID_SETTINGS, DEFAULT_INTEGRATION_SEED, DEFAULT_NEVENTS, GENERATION_SEED_STRIDE, MAX_GENERATIONS_PER_INTEGRATION, N_GENERATION_SEEDS,
                                            generation_basenames, generation_seed, integration_fingerprint, integration_keys,
                                            render_generation, render_integration, whizard_runs, whizard_shell,
                                            write_steering_files)
@@ -137,7 +137,7 @@ def test_runs_of_a_process_share_its_integration(tmp_path, analysis_path):
     assert generations['other.x.eL.pR.1']['integration'] == generations['E250_TDR.Pe2e2h.Gwhizard-3.1.4.eL.pR.0']['integration']
 
     # another seed of the integration, but the same process, polarization and Whizard version
-    seed1 = { **base, 'kwargs': { 'SEED': 1 }, 'output_name': 'seed1.{POLARIZATION_KEY}.{OUTPUT_INDEX}' }
+    seed1 = { **base, 'integration_seed': 1, 'output_name': 'seed1.{POLARIZATION_KEY}.{OUTPUT_INDEX}' }
     with pytest.raises(ValueError, match='integration files differ'):
         write_steering_files(whizard_runs(250., [base, seed1], '3.1.4'), EXAMPLE_TEMPLATE_DIR, str(tmp_path / 'seed1'),
                              DEFAULT_IMPORTED_GRID_SETTINGS)
@@ -165,6 +165,32 @@ def test_integration_fingerprint():
 def test_template_dir_of_whizard_option_is_rejected():
     with pytest.raises(ValueError, match='whizard_template_dir'):
         whizard_runs(250., [{ **E250_ZH_WHIZARD_OPTIONS()[0], 'template_dir': '/somewhere' }], '3.1.4')  # type: ignore[typeddict-unknown-key]
+
+def test_optional_keys_of_whizard_option():
+    """Without iters_per_polarization one run per polarized e+e- key; without nevents DEFAULT_NEVENTS events per run;
+    nevents=None is rejected"""
+    runs = whizard_runs(250., [{ 'process_name': 'e2e2h', 'sindarin_file': 'whizard.base250.sin' }], '3.1.4')
+
+    assert [r['POLARIZATION_KEY'] for r in runs] == ['eL.pL', 'eL.pR', 'eR.pL', 'eR.pR']
+    assert all(r['NEVENTS'] == DEFAULT_NEVENTS and r['PROCESS_DEFINITION'] == '' for r in runs)
+
+    with pytest.raises(ValueError, match='nevents is None'):
+        whizard_runs(250., [{ **E250_ZH_WHIZARD_OPTIONS()[0], 'nevents': None }], '3.1.4')  # type: ignore[typeddict-item]
+
+def test_integration_seed_and_kwargs():
+    """integration_seed sets $SEED; kwargs adds properties, but may not overwrite those of the Whizard tasks"""
+    base = E250_ZH_WHIZARD_OPTIONS()[0]
+
+    assert all(r['SEED'] == DEFAULT_INTEGRATION_SEED for r in whizard_runs(250., [base], '3.1.4'))
+    runs = whizard_runs(250., [{ **base, 'integration_seed': 1, 'kwargs': { 'LABEL': 'x', 'NUM_ID': 7 } }], '3.1.4')
+    assert all(r['SEED'] == 1 and r['LABEL'] == 'x' and r['NUM_ID'] == '7' for r in runs)
+    assert f'\nseed = 1\n' in render_integration((TEMPLATE_DIR / 'whizard.base250.sin').read_text(), runs[0])
+
+    with pytest.raises(ValueError, match='sets SEED, .*integration_seed'):
+        whizard_runs(250., [{ **base, 'kwargs': { 'SEED': 1 } }], '3.1.4')
+    for key in ('PROCESS_NAME', 'POLARIZATION_KEY', 'NEVENTS', 'OUTPUT_NAME', 'WHIZARD_VERSION_TAG'):
+        with pytest.raises(ValueError, match=f'kwargs may only add properties, but sets {key},'):
+            whizard_runs(250., [{ **base, 'kwargs': { key: 'x' } }], '3.1.4')
 
 def test_generation_seeds_are_unique():
     seeds = [generation_seed('e2e2h-eL.pR-3.1.4', i) for i in range(MAX_GENERATIONS_PER_INTEGRATION)]
