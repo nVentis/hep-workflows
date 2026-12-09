@@ -8,6 +8,7 @@ from hep_workflows.utils.normalization import (
     process_custom_statistics
 )
 from hep_workflows.utils.ProcessIndex import ProcessIndex
+from hep_workflows.utils.beams import proc_pol_beam_types
 
 def polarizations(proc_pol:str)->tuple[int, int]:
     """(pol_e, pol_p) of e.g. 'e2e2h_LR'"""
@@ -16,14 +17,14 @@ def polarizations(proc_pol:str)->tuple[int, int]:
 def make_samples(rows:list[tuple])->np.ndarray:
     """rows: (process, proc_pol, n_events, location)"""
     return np.array([
-        (sid, 1, process, proc_pol, n_events, *polarizations(proc_pol), location, 'MCParticle')
+        (sid, 1, process, proc_pol, n_events, *polarizations(proc_pol), location, 'MCParticle', *proc_pol_beam_types(proc_pol))
         for sid, (process, proc_pol, n_events, location) in enumerate(rows)
     ], dtype=ProcessIndex.dtype_sample)
 
 def make_processes(rows:list[tuple])->np.ndarray:
     """rows: (process, proc_pol, cross_sec)"""
     return np.array([
-        (pid, process, proc_pol, *polarizations(proc_pol), cross_sec, 0., 0)
+        (pid, process, proc_pol, *polarizations(proc_pol), cross_sec, 0., 0, *proc_pol_beam_types(proc_pol))
         for pid, (process, proc_pol, cross_sec) in enumerate(rows)
     ], dtype=ProcessIndex.dtype_process)
 

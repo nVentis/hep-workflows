@@ -253,6 +253,12 @@ Each index covers one stage:
 
 LCIO files carry the process bookkeeping Whizard writes. edm4hep files (`K4RUN` stages, see [Stages](#stages-low_level_reco-high_level_reco-analysis)) do not: their process, polarization and event numbers are read from the `meta.json` sidecar each job writes, and the cross-sections from the index of the previous stage (`GeneratorIndex` for `RawIndex`, `RawIndex` for `AnalysisIndex`), required as `upstream_index`.
 
+The suffix of `proc_pol` is the beam configuration, one letter per side (see [Beam configurations](#beam-configurations-photon-photon-and-electron-photon-processes)): `LL`, `LR`, `RL`, `RR` and `NN` (unpolarized) for e+e-, and with photons e.g. `LB` (`eL.pB`), `WB` (`eW.pB`), `BB`. The LCIO header cannot tell photons apart: it has polarization 0 for virtual and real photons and unpolarized leptons alike. The index therefore takes the beam key from the file name (e.g. `.eW.pB.`, as in ILC productions), else from the `meta.json` sidecar, else from the header polarization. The key must agree with the header polarization. The cross-section is always the one in the file. For beamstrahlung photons (`B`) it is therefore per luminosity of the colliding pair, not of e+e-, as in the ILC productions; `combined_cross_section` and `get_process_normalization` rescale it to the e+e- luminosity if given the luminosities of the beam spectrum (`luminosities=config.beam_spectrum['luminosities']`), and `sample_weight` if given `lumi_ratio` (see `suffix_lumi_ratio`); without, their results for `B` samples are too high by `1 / lumi_ratio`.
+
+Both indices have, as their last columns, `beam_type_e` and `beam_type_p`: what collides on each side, derived from the suffix, as `utils.beams.BeamType` (`LEPTON` = 0, `VIRTUAL_PHOTON` = 1 for EPA, `BEAMSTRAHLUNG` = 2). The polarization of a lepton stays in `pol_e`/`pol_p`, so `L`, `R` and `N` are `LEPTON` with -1, +1 and 0. They are for selections, e.g. `samples[samples['beam_type_p'] == BeamType.BEAMSTRAHLUNG]`; weights use `proc_pol`. Read indices with `ProcessIndex.read_processes`/`read_samples` instead of `np.load`: indices written before these columns existed get them from `proc_pol`.
+
+Samples are weighted per beam configuration (`sample_weight` with the suffix, `combined_cross_section`). A lepton side contributes (1 ∓ P)/2, as before, and a photon side 1. All beam configurations of a process add up, e.g. `aa_2f_z_h` with `WW`, `WB`, `BW` and `BB`.
+
 `--overview` prints the overview of a finished index again.
 
 ### RecoAnaBaseJob

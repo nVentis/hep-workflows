@@ -6,6 +6,7 @@ import os.path as osp
 
 from .framework import BaseWorkflowTask, HTCondorWorkflow, configurations
 from .utils import ShellTask
+from .utils.ProcessIndex import ProcessIndex
 from .utils.filenames import splitext_mod
 from .utils.types import RecoAnaBranchValue, RecoAnaSteeringDict
 from law.util import flatten
@@ -206,7 +207,7 @@ class AbstractRecoAna(ABC, ShellTask, BaseWorkflowTask, HTCondorWorkflow, law.Lo
     
     def sample_info(self, location:str) -> tuple[str, str]:
         """process and proc_pol of the sample at location, from the index"""
-        samples = np.load(self.input()['index_task'][1].path)
+        samples = ProcessIndex.read_samples(self.input()['index_task'][1].path)
         sample = samples[samples['location'] == location]
         assert len(sample) > 0, f'Sample {location} not found in the index'
 
@@ -338,7 +339,7 @@ class RecoAnaBaseJob(AbstractRecoAna):
         
         self.inject_task_kwargs()
         
-        samples = np.load(self.input()['index_task'][1].path)
+        samples = ProcessIndex.read_samples(self.input()['index_task'][1].path)
         
         if not self.debug:
             
